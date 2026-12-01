@@ -112,7 +112,7 @@ export const defaultSettings: Settings = {
 };
 export const always: Band = { mode: 'always', start: 360, end: 1080 };
 export const blankArt = (width = 64, height = 64): Art => ({ width, height, image: null, layers: [], reference: null });
-export function makeDefinition(kind: Kind = 'object', key = newId()): Definition {
+export function makeDefinition(kind: Kind = 'object', key: string = newId()): Definition {
   const still: Animation = { preset: 'none', period: 0.6, amplitude: 10, strength: 10 };
   return {
     id: key, name: '', kind, category: '', tags: [], visuals: { base: blankArt() }, size: { width: 64, height: 64 },
