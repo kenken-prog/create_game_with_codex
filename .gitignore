@@ -9,3 +9,7 @@ playwright-report/
 test-results/
 coverage/
 *.log
+**/images/i-*.png
+**/layers/l-*.png
+**/drafts/d-*.png
+**/[ild]-*.png.*.tmp
