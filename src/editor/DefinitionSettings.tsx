@@ -22,7 +22,8 @@ export function BasicSettings({ def, change, tags, referenced }: Props & { refer
       <Select label="種類" value={def.kind} options={kinds} change={kind => {
         if (kind === def.kind) return;
         const defaults = makeDefinition(kind, def.id);
-        update({ kind, anchor: defaults.anchor, collision: defaults.collision, shadow: defaults.shadow });
+        update({ kind, anchor: defaults.anchor, collision: defaults.collision, shadow: defaults.shadow,
+          spawn: kind === 'entity' ? { ...def.spawn, max: Math.min(def.spawn.max, 500) } : def.spawn });
       }}/>}
     <TagPicker label="タグ" tags={tags} values={def.tags} change={values => update({ tags: values })}/>
     <div className="row wrap">

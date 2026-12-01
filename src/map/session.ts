@@ -89,6 +89,7 @@ export class WorldSession {
     this.prepareMasks();
     this.pruneSelection();
   }
+  resetFrameTimer() { this.clock.reset(); }
   setSpeed(speed: Speed) {
     if (speed && this.failedMasks.size) { this.report('地形画像を読み込めません'); return; }
     this.speed = speed;

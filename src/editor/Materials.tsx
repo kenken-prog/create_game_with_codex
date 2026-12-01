@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { imageUrl, message, send, upload } from '../shared/api.ts';
+import { thumbnailUrl, message, send, upload } from '../shared/api.ts';
 import { materialTypes, newId } from '../shared/model.ts';
 import type { Catalog, Material } from '../shared/model.ts';
 import { FileButton, Select, TagPicker, labels } from '../ui/fields.tsx';
@@ -32,7 +32,7 @@ export function Materials({ catalog, reload, use, report }: {
       <label>タグ<select value={filterTag} onChange={event => setFilterTag(event.target.value)}><option value="">すべて</option>{catalog.tags.map(tag => <option key={tag.id} value={tag.id}>{tag.name}</option>)}</select></label>
     </div>
     <div className="material-list">{items.map(item => <article key={item.id}>
-      <img src={imageUrl(item.image)} alt="" loading="lazy"/>
+      <img src={thumbnailUrl(item.image)} alt="" loading="lazy"/>
       <div><strong>{item.name}</strong><small>{labels[item.kind]}{item.sample ? ' · サンプル' : ''}</small>
         <div className="row wrap">
           <button onClick={() => use(item, 'reference')}>参照</button><button onClick={() => use(item, 'layer')}>レイヤー</button>

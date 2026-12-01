@@ -16,7 +16,7 @@ export class Clock {
   frame(ms: number, speed: Speed, step: (dt: number) => void) {
     const previous = this.last;
     this.last = ms;
-    if (previous === null || !speed || ms - previous > 1000) { this.remainder = 0; return 0; }
+    if (previous === null || !speed) { this.remainder = 0; return 0; }
     this.remainder += Math.min((ms - previous) * speed / 1000, tick * 10);
     let count = 0;
     while (this.remainder + 1e-9 >= tick && count < 10) {

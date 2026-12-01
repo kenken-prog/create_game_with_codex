@@ -13,3 +13,15 @@ describe('save schema', () => {
     expect(timeBand.safeParse({ mode: 'custom', start: 1, end: 1 }).success).toBe(false);
   });
 });
+
+it('enforces the individual and static safety caps on imports and rejects duplicated placement IDs', () => {
+  const value = makeWorld();
+  value.placements = Array.from({ length: 5000 }, (_, i) => ({
+    id: `test-${i}`, definition: 'demo', x: 1, y: 2, rotation: 0, scale: 1, layer: 'normal', z: 0, order: i, created: 0,
+  }));
+  expect(world.safeParse(value).success).toBe(true);
+  value.placements.push({ ...value.placements[0], id: 'one-too-many' });
+  expect(world.safeParse(value).success).toBe(false);
+  value.placements = [value.placements[0], value.placements[0]];
+  expect(world.safeParse(value).success).toBe(false);
+});

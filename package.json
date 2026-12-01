@@ -1,7 +1,6 @@
 {
   "name": "illustrated-sandbox",
   "version": "0.1.0",
-  "description": "",
   "scripts": {
     "test": "vitest run",
     "dev": "node --watch server/main.ts",
@@ -11,15 +10,13 @@
     "test:e2e": "playwright test",
     "build": "vite build",
     "pretest:e2e": "npm run build",
-    "test:performance": "node --experimental-transform-types e2e/performance.ts"
+    "test:performance": "node --experimental-transform-types e2e/performance.ts",
+    "test:avoidance": "node --experimental-transform-types e2e/avoidance.ts"
   },
   "repository": {
     "type": "git",
     "url": "git+https://github.com/kenken-prog/create_game_with_codex.git"
   },
-  "keywords": [],
-  "author": "",
-  "license": "ISC",
   "type": "module",
   "bugs": {
     "url": "https://github.com/kenken-prog/create_game_with_codex/issues"
@@ -51,5 +48,6 @@
     "typescript-eslint": "^8.74.0",
     "vite": "^7.3.8",
     "vitest": "^3.2.7"
-  }
+  },
+  "private": true
 }

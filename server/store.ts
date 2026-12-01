@@ -94,6 +94,7 @@ export function checkReferences(data: Catalog, image: (id: string) => ImageSize)
 
 export class Store {
   private db: DatabaseSync;
+  private thumbnails = new Map<string, Buffer>();
   private imageSizes = new Map<string, { stat: string; size: ImageSize }>();
   private leases = new Map<string, { client: string; until: number }>();
   root: string;
@@ -122,6 +123,28 @@ export class Store {
   image(key: string) {
     try { return readFileSync(this.imagePath(key)); }
     catch { throw new RequestError('画像が見つかりません', 404); }
+  }
+  thumbnail(key: string) {
+    const existing = this.thumbnails.get(key);
+    if (existing) {
+      this.thumbnails.delete(key);
+      this.thumbnails.set(key, existing);
+      return existing;
+    }
+    const data = this.image(key);
+    const source = PNG.sync.read(data);
+    const factor = Math.min(1, 96 / Math.max(source.width, source.height));
+    if (factor === 1) return data;
+    const width = Math.max(1, Math.round(source.width * factor)), height = Math.max(1, Math.round(source.height * factor));
+    const result = new PNG({ width, height });
+    for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
+      const sourceIndex = (Math.floor(y * source.height / height) * source.width + Math.floor(x * source.width / width)) * 4;
+      result.data.set(source.data.subarray(sourceIndex, sourceIndex + 4), (y * width + x) * 4);
+    }
+    const png = PNG.sync.write(result);
+    this.thumbnails.set(key, png);
+    if (this.thumbnails.size > 64) this.thumbnails.delete(this.thumbnails.keys().next().value!);
+    return png;
   }
   private imageSize(key: string): ImageSize {
     const path = this.imagePath(key);
@@ -285,6 +308,7 @@ export class Store {
     this.db = candidate;
     this.root = target;
     this.imageSizes.clear();
+    this.thumbnails.clear();
   }
 }
 

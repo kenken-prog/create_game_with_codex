@@ -27,11 +27,6 @@ export function visualLocal(point: Point, p: Placed, def: Definition) {
   const local = rotate((point.x - p.x) / p.scale, (point.y - p.y) / p.scale, -p.rotation);
   return p.tile ? local : { x: local.x + def.size.width * def.anchor.x, y: local.y + def.size.height * def.anchor.y };
 }
-export function visualHit(point: Point, p: Placed, def: Definition) {
-  const local = visualLocal(point, p, def);
-  const { width, height } = p.tile ?? def.size;
-  return local.x >= 0 && local.y >= 0 && local.x < width && local.y < height;
-}
 export function visualBounds(p: Placed, def: Definition, padding = 0) {
   const d = p.tile ?? def.size;
   const x = p.tile ? 0 : -d.width * def.anchor.x;

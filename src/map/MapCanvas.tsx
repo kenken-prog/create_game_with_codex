@@ -89,7 +89,7 @@ export function MapCanvas(props: Props) {
       if (event.code === 'Space') { event.preventDefault(); space.current = true; }
     };
     const up = (event: KeyboardEvent) => { if (event.code === 'Space') space.current = false; };
-    const visibility = () => { if (document.hidden) space.current = false; };
+    const visibility = () => { session.resetFrameTimer(); if (document.hidden) space.current = false; };
     element.addEventListener('wheel', wheel, { passive: false });
     window.addEventListener('keydown', key); window.addEventListener('keyup', up); document.addEventListener('visibilitychange', visibility);
     return () => {
@@ -146,7 +146,7 @@ export function MapCanvas(props: Props) {
     if (!session.world.sample && props.mode !== '選択' && props.selectedDef) {
       const def = props.selectedDef;
       if (capacity(session.world, def.kind === 'entity') <= 0) { props.report('配置の安全上限に達しました'); return; }
-      if (props.mode === '散布' || (def.kind === 'terrain' && props.options.tile)) {
+      if (props.mode === '散布' || (props.mode === '配置' && def.kind === 'terrain' && props.options.tile)) {
         session.setSpeed(0);
         startDrag('area');
         area.current = { from: point, to: point };

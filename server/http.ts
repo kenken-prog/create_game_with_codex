@@ -57,8 +57,9 @@ export function gameServer(store: Store, staticRoot: string, dev?: (req: Incomin
         if (path === '/api/catalog') { json(res, store.snapshot()); return; }
         if (path === '/api/health') { json(res, { ok: true, pid: process.pid }); return; }
         if (path === '/api/storage') { json(res, store.usage()); return; }
-        if (path.startsWith('/api/png/')) {
-          const image = store.image(path.slice('/api/png/'.length));
+        if (path.startsWith('/api/png/') || path.startsWith('/api/thumb/')) {
+          const key = path.split('/').at(-1)!;
+          const image = path.startsWith('/api/thumb/') ? store.thumbnail(key) : store.image(path.slice('/api/png/'.length));
           res.writeHead(200, { 'Content-Type': 'image/png', 'Cache-Control': 'private, max-age=31536000, immutable' });
           res.end(image); return;
         }

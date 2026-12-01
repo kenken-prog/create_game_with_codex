@@ -62,7 +62,12 @@ export function destroySprite(view: SpriteView) {
   view.root.destroy({ children: true });
 }
 
-type CachedTexture = { texture: Texture; source: HTMLImageElement; alpha?: Uint8Array };
+type CachedTexture = { texture: Texture; source: HTMLImageElement; alpha?: Uint8Array; scaled: Map<number, Texture> };
+
+function disposeTexture(asset: CachedTexture) {
+  asset.texture.destroy(true);
+  for (const texture of asset.scaled.values()) texture.destroy(true);
+}
 export class Scene {
   readonly app = new Application();
   private worldRoot = new Container();
@@ -100,16 +105,34 @@ export class Scene {
     };
     this.raf = requestAnimationFrame(tick);
   }
-  private getTexture(key: string, fail: (message: string) => void) {
+  private getTexture(key: string, pixels: number, fail: (message: string) => void) {
     const existing = this.textures.get(key);
-    if (existing) return existing.texture;
+    if (existing) {
+      const dimensions = Math.max(existing.texture.width, existing.texture.height);
+      if (this.app.renderer.name !== 'canvas' || dimensions <= 256 || pixels * 2 >= dimensions) return existing.texture;
+      const limit = Math.max(32, 2 ** Math.ceil(Math.log2(pixels * 2)));
+      const scale = limit / dimensions;
+      if (scale >= 1) return existing.texture;
+      const resized = existing.scaled.get(limit);
+      if (resized) return resized;
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.max(1, Math.round(existing.texture.width * scale));
+      canvas.height = Math.max(1, Math.round(existing.texture.height * scale));
+      const context = canvas.getContext('2d')!;
+      context.imageSmoothingEnabled = false;
+      context.drawImage(existing.source, 0, 0, canvas.width, canvas.height);
+      const texture = Texture.from(canvas);
+      texture.source.scaleMode = 'nearest';
+      existing.scaled.set(limit, texture);
+      return texture;
+    }
     if (!this.pending.has(key)) {
       const image = new Image();
       image.onload = () => {
         if (this.dead) return;
         const texture = Texture.from(image);
         texture.source.scaleMode = 'nearest';
-        this.textures.set(key, { source: image, texture });
+        this.textures.set(key, { source: image, texture, scaled: new Map() });
       };
       image.onerror = () => fail(`画像を読み込めません · ${key.slice(0, 12)}`);
       this.pending.set(key, image);
@@ -145,7 +168,7 @@ export class Scene {
         this.views.delete(id);
       }
       for (const [key, asset] of this.textures) if (!images.has(key)) {
-        asset.texture.destroy(true);
+        disposeTexture(asset);
         this.textures.delete(key);
       }
     }
@@ -180,7 +203,7 @@ export class Scene {
       const def = defs.get(p.definition)!;
       const image = stateImage(def, p);
       if (!image) continue;
-      const texture = this.getTexture(image, fail);
+      const texture = this.getTexture(image, Math.max(def.size.width, def.size.height) * p.scale * camera.zoom, fail);
       if (!texture) continue;
       let view = this.views.get(p.id);
       if (view && (view.tex !== texture || (view.graphic instanceof TilingSprite) !== !!p.tile)) {
@@ -250,7 +273,7 @@ export class Scene {
     for (const view of this.views.values()) destroySprite(view);
     this.views.clear();
     this.app.destroy({ removeView: true }, { children: true });
-    for (const { texture } of this.textures.values()) texture.destroy(true);
+    for (const asset of this.textures.values()) disposeTexture(asset);
     this.textures.clear();
   }
 }

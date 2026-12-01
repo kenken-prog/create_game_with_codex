@@ -142,3 +142,31 @@ it('retains old images used by a backup and removes only expired unreferenced im
   expect(store.image(def.visuals.base.image!)).toEqual(png());
   store.close();
 });
+
+it('generates a bounded nearest-neighbor thumbnail without changing the original PNG', () => {
+  const { store } = fixture(temp());
+  const large = new PNG({ width: 320, height: 160 });
+  large.data.fill(120);
+  const source = PNG.sync.write(large);
+  const key = store.addImage(source);
+  const thumb = PNG.sync.read(store.thumbnail(key));
+  expect([thumb.width, thumb.height, thumb.data[3]]).toEqual([96, 48, 120]);
+  expect(store.image(key)).toEqual(source);
+  store.close();
+});
+
+it('refuses an archive entry outside the exchange manifest before changing the catalog', async () => {
+  const { store, def } = fixture(temp());
+  const original = store.snapshot();
+  const archive = await exportArchive(store, 'element', def.id);
+  const before = Buffer.from('manifest.json'), after = Buffer.from('../unsafe.txt');
+  expect(after.length).toBe(before.length);
+  let position = archive.indexOf(before);
+  while (position !== -1) {
+    after.copy(archive, position);
+    position = archive.indexOf(before, position + before.length);
+  }
+  await expect(importArchive(store, archive, false, 'test')).rejects.toThrow('ZIP');
+  expect(store.snapshot()).toEqual(original);
+  store.close();
+});

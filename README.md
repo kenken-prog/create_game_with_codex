@@ -54,9 +54,10 @@ npm run test:e2e
 npm run test:performance -- normal
 npm run test:performance -- stress
 npm run test:performance -- endurance
+npm run test:avoidance
 ```
 
-既存のChromiumを使う場合は `SANDBOX_CHROMIUM` に実行ファイルのパスを指定します。性能コマンドはビルド済みUIとテスト専用データを使います。Chromium上でFPS、フレーム間隔、描画数、JSヒープ、保存までの応答時間を出力します。検証環境・実測値・未実施項目は [TEST_REPORT.md](TEST_REPORT.md) を参照してください。
+既存のChromiumを使う場合は `SANDBOX_CHROMIUM` に実行ファイルのパスを指定します。性能コマンドはビルド済みUIとテスト専用データを使います。Chromium上でFPS、フレーム間隔、描画数、JSヒープ、保存までの応答時間を出力します。GPUのない環境でCPU描画を指定する場合は `SANDBOX_BENCH_CPU=1` を設定します。ピーク負荷では1フレームの更新回数を制限するため、ゲーム内時間が実時間より遅く進みます。検証環境・実測値・未実施項目は [TEST_REPORT.md](TEST_REPORT.md) を参照してください。
 
 | パス | 責務 |
 | --- | --- |

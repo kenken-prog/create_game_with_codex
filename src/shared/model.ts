@@ -130,6 +130,13 @@ export function makeWorld(name = '新規ワールド', width = 2048, height = 20
   return { id: newId(), name, width, height, ground, placements: [], elapsed: 0, minute: 480, day: 600, fixed: false,
     overlay: true, timers: {}, sample: false, updated: Date.now() };
 }
+export function resetPlacementIds(world: World) {
+  const ids = new Map(world.placements.map(p => [p.id, newId()]));
+  for (const p of world.placements) {
+    p.id = ids.get(p.id)!;
+    if (p.state?.target) p.state.target = ids.get(p.state.target) ?? null;
+  }
+}
 export function imageReferences(value: Pick<Catalog, 'definitions' | 'drafts' | 'materials'>) {
   const result = new Set<string>();
   for (const def of [...value.definitions, ...value.drafts]) {

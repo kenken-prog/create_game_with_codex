@@ -2,6 +2,7 @@ import { newId } from './model.ts';
 import type { Catalog } from './model.ts';
 
 const client = newId();
+export const thumbnailUrl = (id: string) => `/api/thumb/${id}`;
 export const imageUrl = (id: string) => `/api/png/${id}`;
 
 export async function request<T>(path: string, payload?: unknown, binary = false, keepalive = false): Promise<T> {

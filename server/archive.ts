@@ -4,7 +4,7 @@ import { Buffer } from 'node:buffer';
 import { crc32 } from 'node:zlib';
 import { fromBuffer } from 'yauzl';
 import { ZipFile } from 'yazl';
-import { catalog, defaultSettings, imageReferences, imageId, newId } from '../src/shared/model.ts';
+import { catalog, defaultSettings, imageReferences, imageId, newId, resetPlacementIds } from '../src/shared/model.ts';
 import { checkReferences, pngSize, RequestError, Store } from './store.ts';
 
 export const ZIP_LIMIT = 96 * 1024 * 1024;
@@ -140,7 +140,10 @@ export async function importArchive(store: Store, buffer: Buffer, confirmed: boo
       input.terrainSpeed = Object.fromEntries(Object.entries(input.terrainSpeed).map(([key, value]) => [rename.get(key) ?? key, value]));
       current.definitions.push(def);
     }
+    const existingPlacements = new Set(current.worlds.flatMap(world => world.placements.map(p => p.id)));
     for (const world of data.worlds) {
+      if (world.placements.some(p => existingPlacements.has(p.id))) resetPlacementIds(world);
+      for (const p of world.placements) existingPlacements.add(p.id);
       if (current.worlds.some(existing => existing.id === world.id)) world.id = newId();
       world.sample = false;
       for (const p of world.placements) p.definition = definitions.get(p.definition)!;

@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
-import { makeDefinition, newId } from '../shared/model.ts';
+import { makeDefinition, newId, resetPlacementIds } from '../shared/model.ts';
 import type { Catalog, Definition, Settings, World } from '../shared/model.ts';
 import { loadCatalog, message, request, send } from '../shared/api.ts';
 import { WorldSession } from '../map/session.ts';
@@ -196,6 +196,7 @@ export function App() {
         <WorldManager catalog={catalog} open={world => void open(world)} create={world => run(async () => { await send('world/new', world); await open(world); })}
           duplicate={world => run(async () => {
             const next = { ...structuredClone(world), id: newId(), name: (world.name + ' コピー').slice(0, 120), sample: false, updated: Date.now() };
+            resetPlacementIds(next);
             await send('world/new', next); await reload();
           })} rename={world => { setRename(world); setName(world.name); }}
           remove={world => { if (window.confirm(`「${world.name}」を削除しますか？`)) run(async () => { await send('world/delete', { id: world.id }); await reload(); }); }}

@@ -21,6 +21,7 @@ export class Simulation {
   private nextSense = 0;
   private nextAvoid = 0;
   private neighbors = new Map<string, Point>();
+  private individuals: Individual[] = [];
   private byId = new Map<string, Placed>();
 
   constructor(readonly world: World, public defs: Map<string, Definition>, private masks: Map<string, Mask>,
@@ -35,6 +36,7 @@ export class Simulation {
     this.nextSense = 0;
     this.nextAvoid = 0;
     this.byId = new Map(this.world.placements.map(p => [p.id, p]));
+    this.individuals = this.world.placements.filter(individual);
   }
   issue(p: Placed, goal: Point) {
     const def = this.defs.get(p.definition);
@@ -183,7 +185,7 @@ export class Simulation {
     }
   }
   stepAgents(dt: number) {
-    const agents = this.world.placements.filter(individual);
+    const agents = this.individuals;
     const t = this.world.elapsed;
     const sense = t >= this.nextSense, avoid = t >= this.nextAvoid;
     if (sense || avoid) {

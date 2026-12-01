@@ -12,7 +12,9 @@ it('runs the five speeds, clamps the updates per frame, and ignores a hidden-tab
     for (let frame = 0; frame <= 60; frame++) clock.frame(frame * 1000 / 60, speed, dt => elapsed += dt);
     expect(elapsed).toBeCloseTo(speed);
     expect(clock.frame(1100, 5, () => undefined)).toBeLessThanOrEqual(10);
-    expect(clock.frame(9100, 5, () => undefined)).toBe(0);
+    expect(clock.frame(9100, 5, () => undefined)).toBe(10);
+    clock.reset();
+    expect(clock.frame(20_000, 5, () => undefined)).toBe(0);
   }
   expect(nightAlpha(360)).toBe(.225);
   expect(nightAlpha(660)).toBe(0);

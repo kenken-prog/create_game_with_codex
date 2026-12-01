@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import type { Catalog, Definition } from '../shared/model.ts';
 import { kinds } from '../shared/model.ts';
-import { exportUrl, imageUrl } from '../shared/api.ts';
+import { exportUrl, thumbnailUrl } from '../shared/api.ts';
 import { labels, Select } from './fields.tsx';
 
 export function Library({ catalog, selected, select, create, edit, duplicate, remove, favorite }: {
@@ -41,7 +41,7 @@ export function Library({ catalog, selected, select, create, edit, duplicate, re
     <div className="library-list">
       {definitions.map(def => <article key={def.id} className={selected === def.id ? 'chosen' : ''}>
         <button className="asset" aria-label={`${def.name}を配置`} title="配置素材に選択" onClick={() => select(def)}>
-          <img src={imageUrl(def.visuals.base.image!)} alt="" loading="lazy"/>
+          <img src={thumbnailUrl(def.visuals.base.image!)} alt="" loading="lazy"/>
           <span><strong>{def.name}</strong><small>{labels[def.kind]}{def.sample ? ' · サンプル' : ''}</small></span>
         </button>
         <div className="asset-actions">
