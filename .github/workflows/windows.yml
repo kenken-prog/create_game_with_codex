@@ -63,8 +63,12 @@ jobs:
           $listener.Start()
           $env:SANDBOX_PORT = $listener.LocalEndpoint.Port.ToString()
           try {
-            $output = (& cmd.exe /d /c "start.bat < NUL" 2>&1 | Out-String)
-            if ($LASTEXITCODE -eq 0 -or $output -notmatch 'SANDBOX_PORT') { throw "Missing port collision error. $output" }
+            $outFile = Join-Path $env:RUNNER_TEMP 'sandbox-conflict.out'
+            $errFile = Join-Path $env:RUNNER_TEMP 'sandbox-conflict.err'
+            $cmd = Start-Process cmd.exe -ArgumentList '/d', '/c', 'start.bat < NUL' -NoNewWindow -Wait -PassThru -RedirectStandardOutput $outFile -RedirectStandardError $errFile
+            $output = (Get-Content $outFile -Raw) + (Get-Content $errFile -Raw)
+            if ($cmd.ExitCode -ne 1 -or $output -notmatch 'SANDBOX_PORT') { throw "Missing port collision error. $output" }
+            Write-Host "Verified expected nonzero exit and port collision diagnostic."
           } finally { $listener.Stop() }
       - run: npm run typecheck
       - run: npm run lint
