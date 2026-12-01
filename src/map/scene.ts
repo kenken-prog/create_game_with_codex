@@ -3,35 +3,48 @@ import { imageUrl } from '../shared/api.ts';
 import type { Definition, Placed, Point, Settings, World } from '../shared/model.ts';
 import { compare, screenToWorld, visualBounds } from './layout.ts';
 import type { Camera } from './layout.ts';
+import { animationPose, phaseFor, stateImage, visibleState } from './animation.ts';
 
-export type SpriteView = { root: Container; graphic: Sprite | TilingSprite; shadow: Graphics; tex: Texture };
+export type SpriteView = { root: Container; graphic: Sprite | TilingSprite; shadow: Graphics; shadowKey: string; tex: Texture };
 export function spriteView(texture: Texture, tile = false): SpriteView {
   const root = new Container();
   const shadow = new Graphics();
   const graphic = tile ? new TilingSprite({ texture }) : new Sprite(texture);
   root.addChild(shadow, graphic);
-  return { root, shadow, graphic, tex: texture };
+  return { root, shadow, graphic, shadowKey: '', tex: texture };
 }
 
-export function configureSprite(view: SpriteView, p: Placed, def: Definition) {
+export function configureSprite(view: SpriteView, p: Placed, def: Definition, elapsed: number, touch?: number, previewPhase?: number) {
   view.root.position.set(p.x, p.y);
   view.root.scale.set(p.scale);
   view.root.angle = p.rotation;
   const visual = view.graphic;
+  const selected = def.animations[def.kind === 'entity' ? visibleState(p) : 'idle'];
+  const anim = touch === undefined ? selected : { ...selected, preset: 'bounce' as const, period: .6, amplitude: 15, strength: 15 };
+  const pose = animationPose(anim, touch ?? elapsed, def.size.height, touch === undefined ? previewPhase ?? phaseFor(p.id) : 0);
+  visual.position.set(0, -pose.rise);
+  visual.angle = pose.angle;
   visual.anchor.set(p.tile ? 0 : def.anchor.x, p.tile ? 0 : def.anchor.y);
   if (visual instanceof TilingSprite && p.tile) {
     visual.width = p.tile.width; visual.height = p.tile.height;
     visual.tileScale.set(def.size.width / view.tex.width, def.size.height / view.tex.height);
   } else {
-    visual.width = def.size.width;
-    visual.height = def.size.height;
+    visual.scale.set(def.size.width / view.tex.width * pose.x * (p.state?.facing ?? 1), def.size.height / view.tex.height * pose.y);
+  }
+  const shadow = def.shadow;
+  const shadowKey = def.kind === 'terrain' || !shadow.enabled ? '' : [def.size.width, def.size.height, shadow.width, shadow.height, shadow.x, shadow.y, shadow.opacity].join(':');
+  if (view.shadowKey !== shadowKey) {
+    view.shadow.clear();
+    if (shadowKey) view.shadow.ellipse(shadow.x, shadow.y, def.size.width * shadow.width / 200, def.size.height * shadow.height / 200)
+      .fill({ color: 0x0b101a, alpha: shadow.opacity });
+    view.shadowKey = shadowKey;
   }
 }
 
 export type SceneFrame = {
   world: World; camera: Camera; defs: Map<string, Definition>; hidden: Set<string>; selected: Set<string>;
   ghost: Placed | null; area: { from: Point; to: Point } | null; offsets: Map<string, Partial<Placed>>;
-  settings: Settings; drawn: (count: number) => void;
+  settings: Settings; touches?: Map<string, number>; now?: number; drawn: (count: number) => void;
 };
 
 type CachedTexture = { texture: Texture; source: HTMLImageElement };
@@ -109,7 +122,7 @@ export class Scene {
     const shown = new Set<string>();
     for (const p of active) {
       const def = defs.get(p.definition)!;
-      const image = def.visuals.base.image;
+      const image = stateImage(def, p);
       if (!image) continue;
       const texture = this.getTexture(image, fail);
       if (!texture) continue;
@@ -123,7 +136,10 @@ export class Scene {
         this.views.set(p.id, view);
       }
       shown.add(p.id);
-      configureSprite(view, p, def);
+      const started = frame.touches?.get(p.id);
+      const touch = started !== undefined && frame.now !== undefined ? (frame.now - started) / 1000 : undefined;
+      if (touch !== undefined && touch >= .6) frame.touches?.delete(p.id);
+      configureSprite(view, p, def, world.elapsed, touch !== undefined && touch < .6 ? touch : undefined);
       view.root.alpha = p === ghost ? .55 : 1;
       this.sprites.addChild(view.root);
       if (selected.has(p.id)) {

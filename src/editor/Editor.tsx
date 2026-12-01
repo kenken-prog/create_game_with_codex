@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { definition, editable, newId, states } from '../shared/model.ts';
 import type { Catalog, Definition, Material, Settings, VisualState } from '../shared/model.ts';
 import { imageUrl, message, send, upload } from '../shared/api.ts';
@@ -8,6 +8,7 @@ import { AnimationSettings, BasicSettings, HitSettings } from './DefinitionSetti
 import { Materials } from './Materials.tsx';
 import { bitmap, canvas, context, drawPixels, loadDocument, newDocument, newLayer, paintDocument, pngBlob, readImage, resizeDocument, saveDocument, toRaster } from './document.ts';
 import type { Document } from './document.ts';
+import { RenderPreview } from '../map/Preview.tsx';
 import { resize } from './pixels.ts';
 import type { Raster } from './pixels.ts';
 
@@ -189,7 +190,7 @@ export function Editor({ initial, catalog, reload, close, saved, updateSettings,
         {tab === '当たり判定' && <HitSettings def={def} change={editDefinition}/>}
         {tab === 'アニメーション' && <AnimationSettings def={def} change={editDefinition} state={state}/>}
       </div>
-      <Preview def={def} doc={(def.kind === 'entity' && docs[state]) || docs.base} state={state} changeState={setState}/>
+      <Preview def={def} doc={(def.kind === 'entity' && docs[state]) || docs.base} state={state} changeState={setState} report={report}/>
     </div>}
     {materials && <Dialog title="画像素材" close={() => setMaterials(false)}><Materials catalog={catalog} reload={reload} use={(item, mode) => void useMaterial(item, mode).catch(editError)} report={report}/></Dialog>}
     {confirm && <Dialog title="要素エディタを閉じる" close={() => setConfirm(false)}><div className="row wrap">
@@ -200,30 +201,17 @@ export function Editor({ initial, catalog, reload, close, saved, updateSettings,
     </div></Dialog>}
   </main>;
 }
-function Preview({ def, doc, state, changeState }: { def: Definition; doc: Document; state: VisualState; changeState: (state: VisualState) => void }) {
-  const view = useRef<HTMLCanvasElement>(null);
+function Preview({ def, doc, state, changeState, report }: { def: Definition; doc: Document; state: VisualState; changeState: (state: VisualState) => void; report: (message: string) => void }) {
   const [zoom, setZoom] = useState(1);
   const [play, setPlay] = useState(true);
   const [anchor, setAnchor] = useState(true);
   const [collision, setCollision] = useState(false);
   const [background, setBackground] = useState<'明色' | '暗色' | '透過'>('透過');
-  useEffect(() => {
-    const dest = view.current!;
-    const ctx = context(dest);
-    const source = paintDocument(doc);
-    const fit = Math.min(160 / def.size.width, 145 / def.size.height, 3) * zoom;
-    ctx.clearRect(0, 0, dest.width, dest.height);
-    ctx.drawImage(source, 130 - fit * def.size.width * def.anchor.x, 115 - fit * def.size.height * def.anchor.y, def.size.width * fit, def.size.height * fit);
-    if (anchor) { ctx.fillStyle = '#f9a349'; ctx.fillRect(126, 114, 8, 2); ctx.fillRect(129, 111, 2, 8); }
-    if (collision && def.collision.kind !== 'none') {
-      const s = def.collision;
-      ctx.strokeStyle = '#68c7ff';
-      if (s.kind === 'rect') ctx.strokeRect(130 + (s.x - s.width / 2) * fit, 115 + (s.y - s.height / 2) * fit, s.width * fit, s.height * fit);
-      else { ctx.beginPath(); ctx.arc(130 + s.x * fit, 115 + s.y * fit, s.width * fit / 2, 0, Math.PI * 2); ctx.stroke(); }
-    }
-  }, [def, doc, zoom, anchor, collision, play, state]);
+  const source = useMemo(() => paintDocument(doc), [doc]);
   return <aside className="preview-panel"><h2>プレビュー</h2>
-    <canvas aria-label="要素プレビュー" ref={view} width={260} height={200} className={background === '透過' ? 'checker' : ''} style={{ backgroundColor: background === '明色' ? '#ddd' : background === '暗色' ? '#24282b' : undefined }}/>
+    <div className={background === '透過' ? 'checker' : ''} style={{ backgroundColor: background === '明色' ? '#ddd' : background === '暗色' ? '#24282b' : undefined }}>
+      <RenderPreview def={def} source={source} state={state} zoom={zoom} play={play} anchor={anchor} collision={collision} report={report}/>
+    </div>
     {def.kind === 'entity' && <Select label="表示状態" value={state} options={states} change={changeState}/>}
     <Select label="背景" value={background} options={['明色', '暗色', '透過']} change={setBackground}/>
     <NumberField label="倍率" value={zoom} min={.1} max={4} change={setZoom}/>
