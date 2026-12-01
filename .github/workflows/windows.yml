@@ -1,0 +1,66 @@
+name: Windows verification
+
+on:
+  push:
+    branches: ['codex/initial-game']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - name: Verify first launch through start.bat
+        shell: pwsh
+        run: |
+          $env:SANDBOX_DATA = Join-Path $env:RUNNER_TEMP 'sandbox-bat'
+          $env:SANDBOX_PORT = '31907'
+          $stdout = Join-Path $env:RUNNER_TEMP 'sandbox-start.out'
+          $stderr = Join-Path $env:RUNNER_TEMP 'sandbox-start.err'
+          $command = Start-Process cmd.exe -ArgumentList '/d', '/c', 'start.bat' -PassThru -WindowStyle Hidden -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+          try {
+            $ready = $false
+            for ($i=0; $i -lt 200; $i++) {
+              if ($command.HasExited) { throw "start.bat exited before the game was ready." }
+              try {
+                $health = Invoke-RestMethod 'http://127.0.0.1:31907/api/health' -TimeoutSec 1
+                if ($health.ok) { $ready = $true; break }
+              } catch {
+                Start-Sleep -Milliseconds 500
+              }
+            }
+            if (-not $ready) { throw 'start.bat did not start the game.' }
+            $browser = $false
+            for ($i=0; $i -lt 30; $i++) {
+              if ($command.HasExited) { throw 'start.bat exited during browser launch.' }
+              if ((Get-Content $stdout -Raw) -match 'Browser launch requested\.') { $browser = $true; break }
+              Start-Sleep -Milliseconds 500
+            }
+            if (-not $browser) { throw 'start.bat did not request a browser launch.' }
+            $page = Invoke-WebRequest 'http://127.0.0.1:31907/'
+            if ($page.StatusCode -ne 200 -or $page.Content -notmatch '<title>箱庭</title>') { throw 'Built UI is missing.' }
+            $catalog = Invoke-RestMethod 'http://127.0.0.1:31907/api/catalog'
+            if ($catalog.definitions.Count -lt 9 -or $catalog.worlds.Count -lt 1) { throw 'Sample data is missing.' }
+          } finally {
+            if (-not $command.HasExited) { & taskkill.exe /PID $command.Id /T /F }
+            Get-Content $stdout
+            Get-Content $stderr
+          }
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm test
+      - name: Select installed Chrome or install Chromium
+        shell: pwsh
+        run: |
+          $chrome = Join-Path $env:ProgramFiles 'Google\Chrome\Application\chrome.exe'
+          if (Test-Path $chrome) { "SANDBOX_CHROMIUM=$chrome" >> $env:GITHUB_ENV }
+          else { npx playwright install chromium }
+      - run: npm run test:e2e
