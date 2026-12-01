@@ -39,6 +39,7 @@ export function gameServer(store: Store, staticRoot: string, dev?: (req: Incomin
       const read = req.method === 'GET' || req.method === 'HEAD';
       res.setHeader('X-Content-Type-Options', 'nosniff');
       res.setHeader('Referrer-Policy', 'no-referrer');
+      res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
       if (!read && (req.method !== 'POST' || req.headers.origin !== origin || req.headers['sec-fetch-site'] === 'cross-site'))
         throw new RequestError('このオリジンからの変更要求は拒否されました', 403);
       if (!path.startsWith('/api/')) {
@@ -54,7 +55,7 @@ export function gameServer(store: Store, staticRoot: string, dev?: (req: Incomin
       }
       if (read) {
         if (path === '/api/catalog') { json(res, store.snapshot()); return; }
-        if (path === '/api/health') { json(res, { ok: true }); return; }
+        if (path === '/api/health') { json(res, { ok: true, pid: process.pid }); return; }
         if (path === '/api/storage') { json(res, store.usage()); return; }
         if (path.startsWith('/api/png/')) {
           const image = store.image(path.slice('/api/png/'.length));
@@ -84,8 +85,8 @@ export function gameServer(store: Store, staticRoot: string, dev?: (req: Incomin
       switch (path) {
         case '/api/world/lease': {
           const { id, action } = key.extend({ action: z.enum(['claim', 'release']) }).parse(payload);
-          if (action === 'claim' && !store.snapshot().worlds.some(w => w.id === id && !w.sample)) throw new RequestError('ワールドがありません', 404);
-          store.lease(id, client, action);
+          if (action === 'claim') store.claimWorld(id, client);
+          else store.lease(id, client, 'release');
           break;
         }
         case '/api/world/new': {

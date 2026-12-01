@@ -1,10 +1,11 @@
 import { basename } from 'node:path';
 import { createHash } from 'node:crypto';
 import { Buffer } from 'node:buffer';
+import { crc32 } from 'node:zlib';
 import { fromBuffer } from 'yauzl';
 import { ZipFile } from 'yazl';
 import { catalog, defaultSettings, imageReferences, imageId, newId } from '../src/shared/model.ts';
-import { checkReferences, RequestError, Store } from './store.ts';
+import { checkReferences, pngSize, RequestError, Store } from './store.ts';
 
 export const ZIP_LIMIT = 96 * 1024 * 1024;
 export type ArchiveKind = 'element' | 'world' | 'backup';
@@ -21,6 +22,17 @@ export async function exportArchive(store: Store, kind: ArchiveKind, key?: strin
     if ((kind === 'element' && !data.definitions.length) || (kind === 'world' && !data.worlds.length))
       throw new RequestError('書き出し対象がありません', 404);
   }
+  const manifest = Buffer.from(JSON.stringify({ version: 1, kind }));
+  const metadata = Buffer.from(JSON.stringify(data));
+  let size = manifest.length + metadata.length;
+  const files: { key: string; png: Buffer }[] = [];
+  if (metadata.length > 32 * 1024 * 1024) throw new RequestError('ZIPメタデータが上限を超えています', 413);
+  for (const key of imageReferences(data)) {
+    const png = store.image(key);
+    size += png.length;
+    if (size > ZIP_LIMIT - 2 * 1024 * 1024 || files.length >= 14998) throw new RequestError('ZIP展開容量が上限を超えています', 413);
+    files.push({ key, png });
+  }
   const zip = new ZipFile();
   const chunks: Buffer[] = [];
   const ready = new Promise<Buffer>((resolve, reject) => {
@@ -28,9 +40,9 @@ export async function exportArchive(store: Store, kind: ArchiveKind, key?: strin
     zip.outputStream.on('end', () => resolve(Buffer.concat(chunks)));
     zip.outputStream.on('error', reject);
   });
-  zip.addBuffer(Buffer.from(JSON.stringify({ version: 1, kind })), 'manifest.json');
-  zip.addBuffer(Buffer.from(JSON.stringify(data)), 'data.json');
-  for (const image of imageReferences(data)) zip.addBuffer(store.image(image), `png/${image}.png`);
+  zip.addBuffer(manifest, 'manifest.json');
+  zip.addBuffer(metadata, 'data.json');
+  for (const { key, png } of files) zip.addBuffer(png, `png/${key}.png`);
   zip.end();
   return ready;
 }
@@ -58,7 +70,11 @@ function entries(buffer: Buffer): Promise<Map<string, Buffer>> {
           const chunks: Buffer[] = [];
           stream.on('error', fail);
           stream.on('data', chunk => chunks.push(chunk));
-          stream.on('end', () => { files.set(fileName, Buffer.concat(chunks)); zip.readEntry(); });
+          stream.on('end', () => {
+            const data = Buffer.concat(chunks);
+            if (crc32(data) !== (entry.crc32 >>> 0)) { fail(); return; }
+            files.set(fileName, data); zip.readEntry();
+          });
         });
       });
       zip.readEntry();
@@ -89,7 +105,7 @@ export async function importArchive(store: Store, buffer: Buffer, confirmed: boo
   checkReferences(data, key => {
     const image = images.get(key);
     if (!image) throw new RequestError('参照PNGがありません');
-    return image;
+    return pngSize(image);
   });
   if (manifest.kind === 'backup') {
     if (!confirmed) throw new RequestError('全体復元の確認が必要です', 409);

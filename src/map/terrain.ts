@@ -59,6 +59,48 @@ export function overlaps(a: Body, b: Body) {
     Math.abs(dx * axis.x + dy * axis.y) < a.halfWidth * Math.abs(dot(axis, aAxes[0])) + a.halfHeight * Math.abs(dot(axis, aAxes[1])) +
       b.halfWidth * Math.abs(dot(axis, bAxes[0])) + b.halfHeight * Math.abs(dot(axis, bAxes[1])));
 }
+// Sweep translating hitboxes through a line segment. An overlap can occur between
+// raster samples, including across obstacles thinner than one world unit.
+function swept(a: Body, b: Body, delta: Point) {
+  const moving = (x: number, y: number, dx: number, dy: number, radius: number) => {
+    const length = dx * dx + dy * dy;
+    const t = length ? Math.max(0, Math.min(1, -(x * dx + y * dy) / length)) : 0;
+    return Math.hypot(x + dx * t, y + dy * t) < radius;
+  };
+  const interval = (offset: number, velocity: number, extent: number): [number, number] | null => {
+    if (!velocity) return Math.abs(offset) < extent ? [-Infinity, Infinity] : null;
+    const start = (-extent - offset) / velocity, end = (extent - offset) / velocity;
+    return [Math.min(start, end), Math.max(start, end)];
+  };
+  if (a.circle && b.circle) return moving(a.center.x - b.center.x, a.center.y - b.center.y, delta.x, delta.y, a.halfWidth + b.halfWidth);
+  if (a.circle || b.circle) {
+    const c = a.circle ? a : b, r = a.circle ? b : a, sign = a.circle ? 1 : -1;
+    const start = rotate(c.center.x - r.center.x, c.center.y - r.center.y, -r.angle);
+    const d = rotate(delta.x * sign, delta.y * sign, -r.angle);
+    for (const [w, h] of [[r.halfWidth + c.halfWidth, r.halfHeight], [r.halfWidth, r.halfHeight + c.halfWidth]]) {
+      const x = interval(start.x, d.x, w), y = interval(start.y, d.y, h);
+      if (x && y && Math.max(0, x[0], y[0]) < Math.min(1, x[1], y[1])) return true;
+    }
+    for (const x of [-r.halfWidth, r.halfWidth]) for (const y of [-r.halfHeight, r.halfHeight]) {
+      if (moving(start.x - x, start.y - y, d.x, d.y, c.halfWidth)) return true;
+    }
+    return false;
+  }
+  const axes = (shape: Body) => [rotate(1, 0, shape.angle), rotate(0, 1, shape.angle)];
+  const aAxes = axes(a), bAxes = axes(b);
+  const dot = (p: Point, q: Point) => p.x * q.x + p.y * q.y;
+  const offset = { x: a.center.x - b.center.x, y: a.center.y - b.center.y };
+  let enter = 0, exit = 1;
+  for (const axis of [...aAxes, ...bAxes]) {
+    const extent = a.halfWidth * Math.abs(dot(axis, aAxes[0])) + a.halfHeight * Math.abs(dot(axis, aAxes[1])) +
+      b.halfWidth * Math.abs(dot(axis, bAxes[0])) + b.halfHeight * Math.abs(dot(axis, bAxes[1]));
+    const times = interval(dot(offset, axis), dot(delta, axis), extent);
+    if (!times) return false;
+    enter = Math.max(enter, times[0]); exit = Math.min(exit, times[1]);
+    if (enter >= exit) return false;
+  }
+  return true;
+}
 const ground = { tags: [GROUND], speed: 1 };
 export class Navigation {
   private terrain = new Spatial<{ p: Placed; def: Definition }>();
@@ -92,7 +134,7 @@ export class Navigation {
     }
     return top?.def.terrain ?? ground;
   }
-  allows(p: Placed, def: Definition, point: Point) {
+  allows(p: Placed, def: Definition, point: Point, obstacles = true) {
     if (!within(point, this.world)) return false;
     const e = def.entity;
     const entity = def.kind === 'entity';
@@ -101,12 +143,12 @@ export class Navigation {
     if (!allowed(point)) return false;
     const shape = body(p, def, point);
     if (!shape) {
-      return !this.hasObstacles || !this.obstacles.at(point).some(item => overlaps(item.body,
+      return !obstacles || !this.hasObstacles || !this.obstacles.at(point).some(item => overlaps(item.body,
         { center: point, halfWidth: .001, halfHeight: .001, angle: 0, circle: true }));
     }
     const ext = bodyBounds(shape);
     if (ext.left < 0 || ext.top < 0 || ext.right > this.world.width || ext.bottom > this.world.height) return false;
-    if (this.hasObstacles) for (const item of this.obstacles.near(ext)) if (item.id !== p.id && overlaps(shape, item.body)) return false;
+    if (obstacles && this.hasObstacles) for (const item of this.obstacles.near(ext)) if (item.id !== p.id && overlaps(shape, item.body)) return false;
     if (!entity || e.allTerrain || !this.hasTerrain) return true;
     if (!allowed(shape.center)) return false;
     const lines = Math.min(10, Math.max(2, Math.ceil(Math.max(shape.halfWidth, shape.halfHeight) / 3)));
@@ -123,13 +165,22 @@ export class Navigation {
     return surface.speed * (matches.length ? Math.min(...matches) : 1);
   }
   segment(p: Placed, def: Definition, from: Point, to: Point) {
+    const shape = body(p, def, from);
+    if (this.hasObstacles) {
+      const start = shape ?? { center: from, halfWidth: .001, halfHeight: .001, angle: 0, circle: true };
+      const bounds = bodyBounds(start), dx = to.x - from.x, dy = to.y - from.y;
+      const range = { left: bounds.left + Math.min(0, dx), right: bounds.right + Math.max(0, dx),
+        top: bounds.top + Math.min(0, dy), bottom: bounds.bottom + Math.max(0, dy) };
+      for (const item of this.obstacles.near(range))
+        if (item.id !== p.id && swept(start, item.body, { x: dx, y: dy })) return false;
+    }
+    if (!this.hasTerrain || def.entity.allTerrain) return this.allows(p, def, to, false);
     const length = distance(from, to);
-    const bounds = body(p, def, from);
-    const radius = bounds ? Math.min(bounds.halfWidth, bounds.halfHeight) : 0;
+    const radius = shape ? Math.min(shape.halfWidth, shape.halfHeight) : 0;
     const samples = Math.max(1, Math.ceil(length / Math.max(.5, Math.min(4, radius / 2 || 1))));
     for (let i = 1; i <= samples; i++) {
       const k = i / samples;
-      if (!this.allows(p, def, { x: from.x + (to.x - from.x) * k, y: from.y + (to.y - from.y) * k })) return false;
+      if (!this.allows(p, def, { x: from.x + (to.x - from.x) * k, y: from.y + (to.y - from.y) * k }, false)) return false;
     }
     return true;
   }

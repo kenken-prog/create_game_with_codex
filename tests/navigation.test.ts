@@ -51,3 +51,16 @@ it('applies all presets visually and preserves rise when deformation is zero', (
   expect(visibleState(p)).toBe('sleep');
   expect(stateImage(def, p)).toBe('base');
 });
+
+it('checks a moving footprint across subpixel obstacles between samples', () => {
+  const wall = makeDefinition('object'), mover = makeDefinition('entity');
+  wall.collision = { kind: 'rect', x: 0, y: 0, width: .01, height: 40 };
+  mover.collision = { kind: 'circle', x: 0, y: 0, width: .01, height: .01 };
+  const world = makeWorld('thin', 128, 128);
+  world.placements = [makePlacement(wall, { x: 64.21, y: 64 }, 0, 1)];
+  const nav = new Navigation(world, new Map([[wall.id, wall]]), new Map());
+  const p = makePlacement(mover, { x: 63, y: 64 }, 0, 2);
+  expect(nav.segment(p, mover, p, { x: 66, y: 64 })).toBe(false);
+  expect(nav.segment(p, mover, p, { x: 66, y: 92 })).toBe(false);
+  expect(nav.segment(p, mover, { x: 63, y: 97 }, { x: 66, y: 97 })).toBe(true);
+});

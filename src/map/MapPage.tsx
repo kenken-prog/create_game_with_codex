@@ -83,11 +83,11 @@ export function MapPage({ session, catalog, save, exit, settings, library, used,
       if (event.ctrlKey && k === 's') { event.preventDefault(); if (!input) save(); return; }
       if (input) return;
       if (k === 'escape') cancel();
-      if (k === 'delete') { event.preventDefault(); remove(); }
-      if (event.ctrlKey && k === 'd') { event.preventDefault(); duplicate(); }
-      if (event.ctrlKey && k === 'z') { event.preventDefault(); session.undo(event.shiftKey); refresh(); }
+      if (ui && k === 'delete') { event.preventDefault(); remove(); }
+      if (ui && event.ctrlKey && k === 'd') { event.preventDefault(); duplicate(); }
+      if (ui && event.ctrlKey && k === 'z') { event.preventDefault(); session.undo(event.shiftKey); refresh(); }
       if (!event.ctrlKey && k === 'p') { session.setSpeed(session.speed ? 0 : session.previousSpeed); refresh(); }
-      if (k === 'tab' && (!ui || event.target === document.body)) { event.preventDefault(); setUi(value => !value); }
+      if (k === 'tab' && (!ui || event.target === document.body)) { event.preventDefault(); if (ui) cancel(); setUi(value => !value); }
     };
     window.addEventListener('keydown', key);
     return () => window.removeEventListener('keydown', key);
@@ -106,12 +106,12 @@ export function MapPage({ session, catalog, save, exit, settings, library, used,
         {speeds.map(speed => <button aria-pressed={speed === session.speed} key={speed} onClick={() => { session.setSpeed(speed); refresh(); }}>{speed ? `${speed}×` : '停止'}</button>)}</div>
       <div className="row wrap"><button aria-pressed={left} onClick={() => setLeft(value => !value)}>ライブラリ</button>
         <button aria-pressed={right} onClick={() => setRight(value => !value)}>設定パネル</button>
-        <button onClick={() => { setUi(false); (document.activeElement as HTMLElement)?.blur(); }}>UI非表示</button><button onClick={settings}>設定</button></div>
+        <button onClick={() => { cancel(); setUi(false); (document.activeElement as HTMLElement)?.blur(); }}>UI非表示</button><button onClick={settings}>設定</button></div>
     </header>}
     <div className="map-main">
       {ui && left && <aside className="map-left"><Library catalog={catalog} selected={selectedDef?.id ?? null} select={selectDef} {...library}/></aside>}
       <div className="map-center">
-        <MapCanvas session={session} selectedDef={selectedDef} mode={mode} options={options} hidden={hidden} locked={locked} settings={catalog.settings}
+        <MapCanvas session={session} selectedDef={selectedDef} mode={mode} options={options} hidden={hidden} locked={locked} settings={catalog.settings} observing={!ui}
           command={command} clearCommand={() => setCommand(null)} refresh={refresh} report={report} metrics={setMetric}
           tools={tools => { mapTools.current = tools; }} contextMenu={(x, y, hits) => setMenu(hits.length ? { x, y, ids: hits.map(p => p.id), current: hits.length === 1 ? hits[0].id : undefined } : undefined)}/>
         {!ui && <button className="restore-ui" onClick={() => setUi(true)} title="Tab">UI表示</button>}

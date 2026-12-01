@@ -6,7 +6,7 @@ export const MAP_MAX = 8192;
 export const STATIC_LIMIT = 5000;
 export const ENTITY_LIMIT = 500;
 export const newId = () => globalThis.crypto.randomUUID();
-export const id = z.string().regex(/^[a-zA-Z0-9_-]{1,80}$/);
+export const id = z.string().regex(/^[a-zA-Z0-9_-]{1,80}$/).refine(key => !Object.hasOwn(Object.prototype, key), 'IDが不正です');
 const text = z.string().max(120);
 const named = text.trim().min(1);
 const range = (min: number, max: number) => z.number().min(min).max(max);

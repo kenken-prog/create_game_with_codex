@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { Check, Hours, NumberField, Select, TagPicker } from '../ui/fields.tsx';
 import { makeDefinition, kinds, presets } from '../shared/model.ts';
 import type { Catalog, Definition, VisualState } from '../shared/model.ts';
@@ -5,8 +6,15 @@ import type { Catalog, Definition, VisualState } from '../shared/model.ts';
 type Props = { def: Definition; change: (definition: Definition) => void; tags: Catalog['tags'] };
 export function BasicSettings({ def, change, tags, referenced }: Props & { referenced: boolean }) {
   const e = def.entity, spawn = def.spawn;
+  const [sizeLock, setSizeLock] = useState(true);
   const update = (patch: Partial<Definition>) => change({ ...def, ...patch });
   const entity = (patch: Partial<Definition['entity']>) => update({ entity: { ...e, ...patch } });
+  function resize(key: 'width' | 'height', value: number) {
+    const other = key === 'width' ? 'height' : 'width';
+    const proportion = def.size[other] / def.size[key];
+    const limit = sizeLock ? Math.max(.01 / proportion, Math.min(8192 / proportion, value)) : value;
+    update({ size: { ...def.size, [key]: limit, ...(sizeLock ? { [other]: limit * proportion } : {}) } });
+  }
   return <div className="settings-fields">
     <label>名前<input maxLength={120} value={def.name} onChange={event => update({ name: event.target.value })}/></label>
     <label>カテゴリ<input maxLength={120} value={def.category} onChange={event => update({ category: event.target.value })}/></label>
@@ -18,8 +26,9 @@ export function BasicSettings({ def, change, tags, referenced }: Props & { refer
       }}/>}
     <TagPicker label="タグ" tags={tags} values={def.tags} change={values => update({ tags: values })}/>
     <div className="row wrap">
-      <NumberField label="表示幅" min={.01} max={8192} value={def.size.width} change={width => update({ size: { ...def.size, width } })}/>
-      <NumberField label="表示高" min={.01} max={8192} value={def.size.height} change={height => update({ size: { ...def.size, height } })}/>
+      <NumberField label="表示幅" min={.01} max={8192} value={def.size.width} change={width => resize('width', width)}/>
+      <NumberField label="表示高" min={.01} max={8192} value={def.size.height} change={height => resize('height', height)}/>
+      <Check label="縦横比を固定" checked={sizeLock} change={setSizeLock}/>
     </div>
     {def.kind === 'terrain' && <>
       <TagPicker label="地形タグ" tags={tags} values={def.terrain.tags} change={values => update({ terrain: { ...def.terrain, tags: values } })}/>

@@ -52,31 +52,32 @@ export class Population {
       const limit = Math.min(spawn.count, spawn.max - count, dynamic ? ENTITY_LIMIT - entities : STATIC_LIMIT - statics);
       if (limit <= 0 || this.random() * 100 >= spawn.chance) continue;
       for (let i = 0; i < limit; i++) {
-        const p = this.create(world, def, ++order);
+        const solid = !dynamic && def.collision.kind !== 'none';
+        if (solid && !occupied) { occupied = new Spatial(); world.placements.forEach(index); }
+        const p = this.create(world, def, ++order, placed => {
+          if (!solid) return true;
+          const hit = body(placed, def)!;
+          return ![...occupied!.near(bodyBounds(hit))].some(other => overlaps(other, hit));
+        });
         if (!p) continue;
-        if (!dynamic && def.collision.kind !== 'none') {
-          if (!occupied) { occupied = new Spatial(); world.placements.forEach(index); }
-          const hit = body(p, def)!;
-          if ([...occupied.near(bodyBounds(hit))].some(other => overlaps(other, hit))) continue;
-        }
         world.placements.push(p);
         if (occupied) index(p);
         if (dynamic) entities++; else statics++;
-        if (!dynamic && def.collision.kind !== 'none') this.sim.invalidate();
+        if (solid) this.sim.invalidate();
         changes = true;
       }
     }
     if (changes) this.sim.invalidate();
     return changes;
   }
-  private create(world: World, def: Definition, order: number) {
+  private create(world: World, def: Definition, order: number, clear: (p: Placed) => boolean) {
     for (let attempt = 0; attempt < 30; attempt++) {
       const point = { x: this.random() * world.width, y: this.random() * world.height };
       const tags = this.sim.nav.surface(point).tags;
       if (def.spawn.terrain.length && !def.spawn.terrain.some(tag => tags.includes(tag))) continue;
       const p = makePlacement(def, point, world.elapsed, order, this.random);
       if (def.kind === 'object' && def.collision.kind === 'none') return p;
-      if (this.sim.nav.allows(p, def, p)) return p;
+      if (this.sim.nav.allows(p, def, p) && clear(p)) return p;
     }
     return null;
   }

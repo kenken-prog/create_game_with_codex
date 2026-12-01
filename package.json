@@ -9,7 +9,9 @@
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
     "test:e2e": "playwright test",
-    "build": "vite build"
+    "build": "vite build",
+    "pretest:e2e": "npm run build",
+    "test:performance": "node --experimental-transform-types e2e/performance.ts"
   },
   "repository": {
     "type": "git",

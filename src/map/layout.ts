@@ -77,15 +77,24 @@ export class MapHistory {
     return this.apply(world, edit, forward);
   }
   apply(world: World, edit: MapEdit, forward: boolean) {
-    if (edit.geometry) Object.assign(world, forward ? edit.geometry.after : edit.geometry.before);
+    const size = edit.geometry && (forward ? edit.geometry.after : edit.geometry.before);
     const data = new Map(world.placements.map(placed => [placed.id, placed]));
+    let entities = world.placements.reduce((sum, p) => sum + Number(!!p.state), 0);
     let ignored = 0;
+    if (size) {
+      const removed = new Set(edit.placements.filter(diff => !(forward ? diff.after : diff.before)).map(diff => diff.id));
+      if (world.placements.some(p => !removed.has(p.id) && (p.x > size.width || p.y > size.height))) return 1;
+      Object.assign(world, size);
+    }
     for (const diff of edit.placements) {
       const old = forward ? diff.before : diff.after;
       const next = forward ? diff.after : diff.before;
       const current = data.get(diff.id);
-      if (!next) { if (!data.delete(diff.id)) ignored++; }
-      else if (old && !current) ignored++;
+      if (!next) {
+        if (!data.delete(diff.id)) ignored++;
+        else if (current?.state) entities--;
+      } else if (old && !current) ignored++;
+      else if (!within(next, world)) ignored++;
       else if (current && old && !diff.replace) {
         const change: Partial<Placed> = {};
         for (const key of ['x', 'y', 'scale', 'rotation', 'layer', 'order', 'z', 'tile'] as const) {
@@ -95,11 +104,13 @@ export class MapHistory {
         if (current.state && (change.x !== undefined || change.y !== undefined)) {
           Object.assign(current.state, { center: { x: current.x, y: current.y }, command: null, goal: null, moving: false });
         }
-      } else data.set(diff.id, structuredClone(next));
+      } else {
+        if (!current && (next.state ? entities >= ENTITY_LIMIT : data.size - entities >= STATIC_LIMIT)) { ignored++; continue; }
+        if (!current && next.state) entities++;
+        data.set(diff.id, structuredClone(next));
+      }
     }
     const result = [...data.values()];
-    const count = result.filter(p => !!p.state).length;
-    if (count > ENTITY_LIMIT || result.length - count > STATIC_LIMIT) return ignored + 1;
     world.placements = result;
     return ignored;
   }

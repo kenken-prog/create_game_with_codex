@@ -110,3 +110,35 @@ describe('SQLite and PNG', () => {
     }
   });
 });
+
+it('rolls back a simulated disk-full write and keeps the PNG and previous world readable', () => {
+  const root = temp();
+  const { store, w, def } = fixture(root);
+  const external = new DatabaseSync(join(root, 'game.sqlite'));
+  external.exec("CREATE TRIGGER test_disk_full BEFORE UPDATE ON items WHEN OLD.domain='worlds' BEGIN SELECT RAISE(ABORT,'SQLITE_FULL fixture'); END");
+  store.lease(w.id, 'test', 'claim');
+  expect(() => store.saveWorld({ ...w, name: 'ディスク不足' }, 'test')).toThrow('SQLITE_FULL fixture');
+  expect(store.snapshot().worlds[0].name).toBe(w.name);
+  expect(store.image(def.visuals.base.image!)).toEqual(png());
+  external.exec('DROP TRIGGER test_disk_full');
+  external.close();
+  store.saveWorld({ ...w, name: '再試行' }, 'test');
+  store.close();
+  const reopened = new Store(root);
+  expect(reopened.snapshot().worlds[0].name).toBe('再試行');
+  reopened.close();
+});
+
+it('retains old images used by a backup and removes only expired unreferenced images', async () => {
+  const { store, def } = fixture(temp());
+  const archive = await exportArchive(store, 'backup');
+  await importArchive(store, archive, true, 'test');
+  store.update(data => { data.definitions = []; });
+  const pixels = new PNG({ width: 16, height: 16 });
+  pixels.data.fill(255);
+  const orphan = store.addImage(PNG.sync.write(pixels));
+  store.collectUnusedImages(Date.now() + 8 * 24 * 60 * 60 * 1000);
+  expect(() => store.image(orphan)).toThrow('画像が見つかりません');
+  expect(store.image(def.visuals.base.image!)).toEqual(png());
+  store.close();
+});

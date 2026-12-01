@@ -1,13 +1,14 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync, cpSync, statfsSync, readdirSync } from 'node:fs';
-import { dirname, isAbsolute, join, resolve } from 'node:path';
+import { dirname, isAbsolute, join, resolve, sep } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { PNG } from 'pngjs';
-import { catalog, defaultSettings, imageId, imageReferences, GROUND, kinds } from '../src/shared/model.ts';
+import { catalog, defaultSettings, imageId, imageReferences, GROUND } from '../src/shared/model.ts';
 import type { Catalog, Definition, World } from '../src/shared/model.ts';
 
 export class RequestError extends Error {
-  constructor(message: string, readonly status = 400) { super(message); }
+  readonly status: number;
+  constructor(message: string, status = 400) { super(message); this.status = status; }
 }
 
 const format = 1;
@@ -57,7 +58,8 @@ function backup(db: DatabaseSync, root: string) {
   return file;
 }
 
-export function checkReferences(data: Catalog, image: (id: string) => Buffer) {
+type ImageSize = { width: number; height: number };
+export function checkReferences(data: Catalog, image: (id: string) => ImageSize) {
   for (const domain of domains) if (!unique(data[domain])) throw new RequestError('IDが重複しています');
   const definitions = new Map(data.definitions.map(def => [def.id, def]));
   const tags = new Set(data.tags.map(tag => tag.id));
@@ -68,7 +70,6 @@ export function checkReferences(data: Catalog, image: (id: string) => Buffer) {
   for (const def of [...data.definitions, ...data.drafts]) {
     verifyTags([...def.tags, ...def.terrain.tags, ...def.entity.allowed, ...def.entity.approach, ...def.entity.flee,
       ...def.entity.follow, ...def.spawn.terrain, ...Object.keys(def.entity.terrainSpeed)]);
-    if (!kinds.includes(def.kind)) throw new RequestError('種類が不正です');
   }
   for (const item of data.materials) verifyTags(item.tags);
   for (const w of data.worlds) {
@@ -79,7 +80,7 @@ export function checkReferences(data: Catalog, image: (id: string) => Buffer) {
     }
     if (Object.keys(w.timers).some(key => !definitions.has(key))) throw new RequestError('発生タイマーの参照先がありません');
   }
-  const sizes = new Map([...imageReferences(data)].map(key => [key, pngSize(image(key))]));
+  const sizes = new Map([...imageReferences(data)].map(key => [key, image(key)]));
   for (const def of [...data.definitions, ...data.drafts]) {
     for (const art of Object.values(def.visuals)) {
       if (!art) continue;
@@ -93,9 +94,12 @@ export function checkReferences(data: Catalog, image: (id: string) => Buffer) {
 
 export class Store {
   private db: DatabaseSync;
+  private imageSizes = new Map<string, { stat: string; size: ImageSize }>();
   private leases = new Map<string, { client: string; until: number }>();
   root: string;
-  constructor(readonly defaultRoot: string, readonly locationFile?: string) {
+  readonly locationFile?: string;
+  constructor(defaultRoot: string, locationFile?: string) {
+    this.locationFile = locationFile;
     const requested = locationFile && existsSync(locationFile) ? JSON.parse(readFileSync(locationFile, 'utf8')).root as string : defaultRoot;
     if (!isAbsolute(requested)) throw new RequestError('保存先が不正です');
     this.root = requested;
@@ -119,11 +123,26 @@ export class Store {
     try { return readFileSync(this.imagePath(key)); }
     catch { throw new RequestError('画像が見つかりません', 404); }
   }
+  private imageSize(key: string): ImageSize {
+    const path = this.imagePath(key);
+    let stamp: string;
+    try {
+      const stat = statSync(path);
+      stamp = `${stat.size}:${stat.mtimeMs}`;
+    } catch { throw new RequestError('画像が見つかりません', 404); }
+    const found = this.imageSizes.get(key);
+    if (found?.stat === stamp) return found.size;
+    const size = pngSize(this.image(key));
+    this.imageSizes.set(key, { stat: stamp, size });
+    return size;
+  }
   addImage(data: Buffer, role: keyof typeof folders = 'i') {
-    pngSize(data);
+    const size = pngSize(data);
     const key = `${role}-${hash(data)}`;
     const path = this.imagePath(key);
-    if (!existsSync(path)) atomicFile(path, data);
+    if (!existsSync(path) || (!this.imageSizes.has(key) && hash(readFileSync(path)) !== key.slice(2))) atomicFile(path, data);
+    const stat = statSync(path);
+    this.imageSizes.set(key, { stat: `${stat.size}:${stat.mtimeMs}`, size });
     return key;
   }
   snapshot(): Catalog {
@@ -161,12 +180,12 @@ export class Store {
     const working = structuredClone(previous);
     change(working);
     const next = catalog.parse(working);
-    if (check) checkReferences(next, key => this.image(key));
+    if (check) checkReferences(next, key => this.imageSize(key));
     this.write(previous, next);
     return next;
   }
   replace(data: Catalog) {
-    checkReferences(data, key => this.image(key));
+    checkReferences(data, key => this.imageSize(key));
     backup(this.db, this.root);
     this.write(this.snapshot(), data);
     this.leases.clear();
@@ -181,6 +200,11 @@ export class Store {
     if ((active && old.client !== client) || (action === 'require' && !active))
       throw new RequestError('別のタブで編集中、または編集権が切れました', 409);
     this.leases.set(key, { client, until: Date.now() + 20_000 });
+  }
+  claimWorld(key: string, client: string) {
+    const saved = this.db.prepare("SELECT json_extract(json, '$.sample') AS sample FROM items WHERE domain='worlds' AND id=?").get(key);
+    if (!saved || saved.sample) throw new RequestError('ワールドがありません', 404);
+    this.lease(key, client, 'claim');
   }
   otherEditors(client: string, keys?: Set<string>) {
     for (const [key, value] of this.leases) {
@@ -203,6 +227,31 @@ export class Store {
       data.worlds[index] = { ...next, updated: Date.now(), sample: false };
     }, false);
   }
+  collectUnusedImages(now = Date.now()) {
+    const protectedImages = imageReferences(this.snapshot());
+    for (const file of readdirSync(join(this.root, 'backups'), { withFileTypes: true })) {
+      if (!file.isFile() || !file.name.endsWith('.sqlite')) continue;
+      const db = new DatabaseSync(join(this.root, 'backups', file.name), { readOnly: true });
+      try {
+        if (!db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='items'").get()) return;
+        for (const row of db.prepare("SELECT json FROM items WHERE domain IN ('definitions','drafts','materials')").iterate()) {
+          const saved = JSON.parse(String(row.json));
+          if (saved.image) protectedImages.add(saved.image);
+          if (saved.visuals) for (const key of imageReferences({ definitions: [saved], drafts: [], materials: [] })) protectedImages.add(key);
+        }
+      } finally { db.close(); }
+    }
+    // A browser may be staging a PNG for a save. Keep recent unreferenced uploads.
+    const olderThan = now - 7 * 24 * 60 * 60 * 1000;
+    for (const folder of Object.values(folders)) {
+      for (const entry of readdirSync(join(this.root, folder), { withFileTypes: true })) {
+        const key = entry.name.slice(0, -4);
+        if (!entry.isFile() || !entry.name.endsWith('.png') || !imageId.safeParse(key).success || protectedImages.has(key)) continue;
+        const path = this.imagePath(key);
+        if (statSync(path).mtimeMs < olderThan) { rmSync(path); this.imageSizes.delete(key); }
+      }
+    }
+  }
   usage() {
     const size = (path: string): number => readdirSync(path, { withFileTypes: true }).reduce((sum, item) => {
       const child = join(path, item.name);
@@ -215,7 +264,7 @@ export class Store {
     if (!isAbsolute(destination)) throw new RequestError('ローカルの絶対パスを指定してください');
     const target = resolve(destination);
     if (target === this.root) return;
-    if (!this.locationFile || target.startsWith(this.root + join('/', 'x').slice(0, 1)) || (existsSync(target) && readdirSync(target).length))
+    if (!this.locationFile || target.startsWith(this.root + sep) || (existsSync(target) && readdirSync(target).length))
       throw new RequestError('空の新しい保存先を指定してください');
     if (process.platform === 'win32' && !/^[A-Za-z]:[\\/]/.test(target)) throw new RequestError('ローカルドライブを指定してください');
     mkdirSync(target, { recursive: true });
@@ -228,13 +277,14 @@ export class Store {
       for (const folder of [...Object.values(folders), 'backups']) cpSync(join(this.root, folder), join(target, folder), { recursive: true });
       candidate = this.open(target);
       if (candidate.prepare('PRAGMA quick_check').get()?.quick_check !== 'ok') throw new RequestError('コピーしたDBを検証できません');
-      checkReferences(snapshot, key => readFileSync(this.imagePath(key, target)));
+      checkReferences(snapshot, key => pngSize(readFileSync(this.imagePath(key, target))));
       mkdirSync(dirname(this.locationFile), { recursive: true });
       atomicFile(this.locationFile, JSON.stringify({ root: target }));
     } catch (error) { candidate?.close(); throw error; }
     this.db.close();
     this.db = candidate;
     this.root = target;
+    this.imageSizes.clear();
   }
 }
 

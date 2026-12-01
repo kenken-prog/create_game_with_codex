@@ -15,6 +15,8 @@ const data = resolve(process.env.SANDBOX_DATA ?? resolve(root, 'data'));
 const store = new Store(data, process.env.SANDBOX_DATA ? resolve(data, '.data-location.json') : resolve(root, '.data-location.json'));
 seedGround(store);
 seedSamples(store);
+try { store.collectUnusedImages(); }
+catch (error) { console.warn('未参照画像の確認を中断しました', (error as Error).message); }
 const vite = production ? undefined : await (await import('vite')).createServer({
   root, server: { middlewareMode: true, hmr: false }, appType: 'spa',
 });

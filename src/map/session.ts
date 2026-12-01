@@ -99,6 +99,7 @@ export class WorldSession {
   pruneSelection() {
     const present = new Set(this.world.placements.map(p => p.id));
     for (const key of this.selected) if (!present.has(key)) this.selected.delete(key);
+    for (const p of this.world.placements) if (p.state?.target && !present.has(p.state.target)) p.state.target = null;
     for (const key of this.touches.keys()) if (!present.has(key)) this.touches.delete(key);
     if (this.follow && !present.has(this.follow)) this.follow = null;
   }

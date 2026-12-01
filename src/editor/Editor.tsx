@@ -3,6 +3,7 @@ import { definition, editable, newId, states } from '../shared/model.ts';
 import type { Catalog, Definition, Material, Settings, VisualState } from '../shared/model.ts';
 import { imageUrl, message, send, upload } from '../shared/api.ts';
 import { Check, Dialog, FileButton, NumberField, Select, labels } from '../ui/fields.tsx';
+import type { DrawingEdit } from './Drawing.tsx';
 import { Drawing, imageAccept } from './Drawing.tsx';
 import { AnimationSettings, BasicSettings, HitSettings } from './DefinitionSettings.tsx';
 import { Materials } from './Materials.tsx';
@@ -16,9 +17,18 @@ const tabs = ['ビジュアル', '基本設定', '当たり判定', 'アニメ�
 type Slot = 'base' | VisualState;
 type Docs = Partial<Record<Slot, Document>> & { base: Document };
 const blank = () => newDocument();
-export function Editor({ initial, catalog, reload, close, saved, updateSettings, report }: {
+const historyBudget = 128 * 1024 * 1024;
+type Change = { bytes: number; apply: (documents: Docs, forward: boolean) => Docs };
+const pictureBytes = (doc?: Document) => doc ? (doc.layers.length + Number(!!doc.direct)) * doc.width * doc.height * 4 : 0;
+function editDrawing(key: Slot, action: DrawingEdit): Change {
+  return { bytes: action.bytes, apply(documents, forward) {
+    const current = documents[key];
+    return current ? { ...documents, [key]: action.apply(current, forward) } : documents;
+  } };
+}
+export function Editor({ initial, catalog, reload, close, saved, updateSettings, report, liveReference }: {
   initial: Definition; catalog: Catalog; reload: () => Promise<void>; close: () => void; saved: (def: Definition) => Promise<void>;
-  updateSettings: (settings: Settings) => void; report: (message: string) => void;
+  updateSettings: (settings: Settings) => void; report: (message: string) => void; liveReference: boolean;
 }) {
   const [def, setDef] = useState(initial);
   const [docs, setDocs] = useState<Docs>({ base: blank() });
@@ -30,6 +40,7 @@ export function Editor({ initial, catalog, reload, close, saved, updateSettings,
   const [confirm, setConfirm] = useState(false);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
+  const undo = useRef<Change[]>([]), redo = useRef<Change[]>([]);
   const revision = useRef(0);
   const storedRevision = useRef(0);
   const lastEdit = useRef(0);
@@ -37,7 +48,7 @@ export function Editor({ initial, catalog, reload, close, saved, updateSettings,
   const queue = useRef<Promise<unknown>>(Promise.resolve());
   const closing = useRef(false);
   const drawing = useRef(false);
-  const referenced = catalog.worlds.some(world => world.placements.some(p => p.definition === initial.id));
+  const referenced = liveReference || catalog.worlds.some(world => world.placements.some(p => p.definition === initial.id));
   useEffect(() => {
     let active = true;
     void Promise.all(Object.entries(initial.visuals).map(async ([key, art]) => [key, await loadDocument(art)]))
@@ -52,8 +63,36 @@ export function Editor({ initial, catalog, reload, close, saved, updateSettings,
     setNotice('未保存');
   }
   function editDefinition(next: Definition) { setDef(next); touch(); }
-  function editDoc(key: Slot, next: Document | undefined) {
-    setDocs(value => ({ ...value, [key]: next }));
+  function record(change: Change, next: Docs) {
+    redo.current = [];
+    if (change.bytes > historyBudget) undo.current = [];
+    else {
+      undo.current.push(change);
+      let bytes = undo.current.reduce((sum, item) => sum + item.bytes, 0);
+      while (undo.current.length > 50 || bytes > historyBudget) bytes -= undo.current.shift()!.bytes;
+    }
+    setDocs(next);
+    touch();
+  }
+  function editDoc(key: Slot, next: Document | undefined, action?: DrawingEdit) {
+    const previous = docs[key];
+    const bytes = action?.bytes ?? pictureBytes(previous) + pictureBytes(next);
+    if (bytes > historyBudget && !window.confirm('この操作は履歴に保持できません。実行しますか？')) return;
+    const edit = action ? editDrawing(key, action) : { bytes, apply: (current: Docs, forward: boolean) => {
+      const result = forward ? next : previous;
+      if (result) return { ...current, [key]: result };
+      const revised = { ...current };
+      if (key !== 'base') delete revised[key];
+      return revised;
+    } };
+    record(edit, next ? { ...docs, [key]: next } : Object.fromEntries(Object.entries(docs).filter(([slot]) => slot !== key)) as Docs);
+  }
+  function stepHistory(forward: boolean) {
+    const origin = forward ? redo.current : undo.current, destination = forward ? undo.current : redo.current;
+    const change = origin.pop();
+    if (!change) return;
+    destination.push(change);
+    setDocs(change.apply(docs, forward));
     touch();
   }
   function persist(mode: 'draft' | 'formal' | 'discard') {
@@ -116,8 +155,10 @@ export function Editor({ initial, catalog, reload, close, saved, updateSettings,
   });
   const resizeAll = (width: number, height: number, scale: boolean) => {
     if (width === docs.base.width && height === docs.base.height) return;
-    setDocs(Object.fromEntries(Object.entries(docs).map(([key, doc]) => [key, resizeDocument(doc, width, height, scale)])) as Docs);
-    touch();
+    const bytes = Object.values(docs).reduce((sum, doc) => sum + pictureBytes(doc) + (doc.layers.length + Number(!!doc.direct)) * width * height * 4, 0);
+    if (bytes > historyBudget && !window.confirm('このサイズ変更は履歴に保持できません。実行しますか？')) return;
+    const next = Object.fromEntries(Object.entries(docs).map(([key, doc]) => [key, resizeDocument(doc, width, height, scale)])) as Docs;
+    record({ bytes, apply: (_current, forward) => forward ? next : docs }, next);
   };
   function insert(picture: Raster) {
     const doc = docs[slot] ?? docs.base;
@@ -163,8 +204,8 @@ export function Editor({ initial, catalog, reload, close, saved, updateSettings,
       <div className="row"><button disabled={!ready || busy} onClick={() => void finish('draft', false)}>下書き保存</button>
         <button className="primary" disabled={!ready || busy} onClick={() => void finish('formal')}>正式保存</button></div>
     </header>
-    <nav className="toolbar tabs">{tabs.map(key => <button key={key} aria-pressed={key === tab} onClick={() => setTab(key)}>{key}</button>)}</nav>
-    {ready && <div className="editor-body">
+    <nav className="toolbar tabs" inert={busy}>{tabs.map(key => <button key={key} aria-pressed={key === tab} onClick={() => setTab(key)}>{key}</button>)}</nav>
+    {ready && <div className="editor-body" inert={busy}>
       <div className="editor-pane">
         <section hidden={tab !== 'ビジュアル'}>
           <div className="row wrap">
@@ -182,7 +223,8 @@ export function Editor({ initial, catalog, reload, close, saved, updateSettings,
           {!current && <div className="row"><button onClick={() => editDoc(slot, newDocument(docs.base.width, docs.base.height))}>空の差分</button>
             <button onClick={() => editDoc(slot, { ...docs.base, layers: docs.base.layers.map(layer => ({ ...layer, id: newId() })) })}>通常画像を複製</button></div>}
           <div onPointerDownCapture={() => { drawing.current = true; }}>
-            {Object.entries(docs).map(([key, doc]) => <div key={key} hidden={key !== slot}><Drawing doc={doc} change={document => editDoc(key as Slot, document)}
+            {Object.entries(docs).map(([key, doc]) => <div key={key} hidden={key !== slot}><Drawing doc={doc} change={(document, action) => editDoc(key as Slot, document, action)}
+              history={{ undo: undo.current.length > 0, redo: redo.current.length > 0, step: stepHistory }}
               resizeDoc={resizeAll} settings={catalog.settings} updateSettings={updateSettings} report={report} active={tab === 'ビジュアル' && key === slot && !confirm && !materials}/></div>)}
           </div>
         </section>

@@ -98,7 +98,19 @@ function savePixels(pixels: Raster, role: string) {
   void next.catch(() => results.delete(role));
   return next;
 }
-export async function saveDocument(doc: Document, draft: boolean): Promise<Art> {
+const documents = new WeakMap<Document, Map<boolean, Promise<Art>>>();
+export function saveDocument(doc: Document, draft: boolean) {
+  const records = documents.get(doc) ?? new Map<boolean, Promise<Art>>();
+  documents.set(doc, records);
+  const existing = records.get(draft);
+  if (existing) return existing;
+  const save = encodeDocument(doc, draft);
+  records.set(draft, save);
+  void save.catch(() => records.delete(draft));
+  return save;
+}
+
+async function encodeDocument(doc: Document, draft: boolean): Promise<Art> {
   const result = blankArt(doc.width, doc.height);
   if (doc.reference) {
     const { image, x, y, scale, rotation, opacity } = doc.reference;

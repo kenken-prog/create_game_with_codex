@@ -1,7 +1,8 @@
 import { useEffect, useRef } from 'react';
 import { Application, Graphics, Texture } from 'pixi.js';
+import { renderingPreference } from './renderer.ts';
 import type { Definition, VisualState } from '../shared/model.ts';
-import { configureSprite, spriteView } from './scene.ts';
+import { configureSprite, destroySprite, spriteView } from './scene.ts';
 import type { SpriteView } from './scene.ts';
 import { makePlacement } from './layout.ts';
 
@@ -15,7 +16,7 @@ export function RenderPreview(props: Props) {
     let view: SpriteView | undefined, image: HTMLCanvasElement | undefined;
     const app = new Application();
     const open = async () => {
-      await app.init({ width: 260, height: 200, backgroundAlpha: 0, antialias: false, autoStart: false, preference: 'webgl' });
+      await app.init({ width: 260, height: 200, backgroundAlpha: 0, antialias: false, autoStart: false, preference: renderingPreference(), failIfMajorPerformanceCaveat: true });
       if (canceled) { app.destroy({ removeView: true }, { children: true }); return; }
       host.current!.appendChild(app.canvas);
       app.canvas.setAttribute('aria-label', '要素プレビュー');
@@ -23,13 +24,13 @@ export function RenderPreview(props: Props) {
       app.stage.addChild(markers);
       let elapsed = 0;
       let previous = performance.now();
-      const id = makePlacement(model.current.def, { x: 130, y: 117 }, 0, 0).id;
+      const layout = makePlacement(model.current.def, { x: 130, y: 117 }, 0, 0);
       const tick = (ms: number) => {
         const { def, source, state, zoom, play, anchor, collision } = model.current;
         if (play) elapsed += Math.min(.05, (ms - previous) / 1000);
         previous = ms;
         if (source !== image) {
-          if (view) { view.root.destroy({ children: true }); view.tex.destroy(true); }
+          if (view) { destroySprite(view); view.tex.destroy(true); }
           image = source;
           const texture = Texture.from(source);
           texture.source.scaleMode = 'nearest';
@@ -39,7 +40,9 @@ export function RenderPreview(props: Props) {
         if (!view) return;
         const scale = Math.min(166 / def.size.width, 145 / def.size.height, 3) * zoom;
         const position = { x: 130, y: def.anchor.y * 75 + 72 };
-        const placement = { ...makePlacement(def, position, 0, 0), id, scale };
+        const placement = { ...layout, ...position, scale };
+        if (def.kind === 'entity' && !placement.state) placement.state = makePlacement(def, position, 0, 0).state;
+        if (def.kind !== 'entity') placement.state = undefined;
         if (placement.state) {
           placement.state.action = state === 'sleep' ? 'Sleep' : state === 'rest' ? 'Rest' : 'Idle';
           placement.state.moving = state === 'move';
@@ -63,8 +66,8 @@ export function RenderPreview(props: Props) {
       canceled = true;
       cancelAnimationFrame(raf);
       if (app.renderer) {
+        if (view) { destroySprite(view); view.tex.destroy(true); }
         app.destroy({ removeView: true }, { children: true });
-        view?.tex.destroy(true);
       }
     };
   }, []);

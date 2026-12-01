@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import type { Band, Catalog } from '../shared/model.ts';
 
@@ -9,9 +9,9 @@ export function NumberField({ label, value, min, max, step = 'any', change }: {
   return <label title={`${min}〜${max}`}>{label}<input type="number" aria-label={label} min={min} max={max} step={step} value={edit ?? Number(value.toFixed(4))}
     onFocus={event => setEdit(event.target.value)} onChange={event => setEdit(event.target.value)}
     onBlur={event => {
-      if (event.target.value !== '' && event.target.validity.valid) change(Number(event.target.value));
+      if (event.target.value !== '' && event.target.validity.valid && Number(event.target.value) !== Number(value.toFixed(4))) change(Number(event.target.value));
       setEdit(null);
-    }} onKeyDown={event => { if (event.key === 'Enter') event.currentTarget.blur(); }}/></label>;
+    }} onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); event.currentTarget.blur(); } }}/></label>;
 }
 export function Check({ label, checked, change }: { label: string; checked: boolean; change: (checked: boolean) => void }) {
   return <label className="check"><input type="checkbox" checked={checked} onChange={event => change(event.target.checked)}/>{label}</label>;
@@ -42,10 +42,27 @@ export function FileButton({ label, accept, choose }: { label: string; accept: s
   }}/></label>;
 }
 export function Dialog({ title, children, close }: { title: string; children: ReactNode; close: () => void }) {
-  return <div className="modal" onKeyDown={event => { if (event.key === 'Escape') { event.stopPropagation(); close(); } }}><section role="dialog" aria-modal="true" aria-label={title}>
+  const panel = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const previous = document.activeElement as HTMLElement | null;
+    if (!panel.current?.contains(previous)) panel.current?.focus();
+    return () => { if (previous?.isConnected) previous.focus(); };
+  }, []);
+  return <div className="modal"><section ref={panel} tabIndex={-1} role="dialog" aria-modal="true" aria-label={title} onKeyDown={event => {
+    if (event.key === 'Escape') { event.stopPropagation(); close(); return; }
+    if (event.key !== 'Tab') return;
+    const items = [...event.currentTarget.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled), select:not(:disabled), a[href], summary')]
+      .filter(item => item.getClientRects().length);
+    const index = items.indexOf(document.activeElement as HTMLElement);
+    if (event.shiftKey ? index <= 0 : index < 0 || index === items.length - 1) {
+      event.preventDefault();
+      (event.shiftKey ? items.at(-1) : items[0])?.focus();
+    }
+  }}>
     <header className="between"><strong>{title}</strong><button onClick={close} aria-label="閉じる">×</button></header>{children}
   </section></div>;
 }
+
 export const labels: Record<string, string> = {
   terrain: '地形', object: 'オブジェクト', entity: 'エンティティ', always: '常時', day: '昼', night: '夜', custom: '時刻指定',
   idle: '待機', move: '移動', rest: '休憩', sleep: '睡眠', none: 'なし', bounce: '跳ねる', walk: '歩行', jelly: 'ゼリー', sway: '風揺れ',

@@ -1,14 +1,15 @@
-import { useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { makeDefinition, newId } from '../shared/model.ts';
 import type { Catalog, Definition, Settings, World } from '../shared/model.ts';
 import { loadCatalog, message, request, send } from '../shared/api.ts';
-import { Editor } from '../editor/Editor.tsx';
-import { MapPage } from '../map/MapPage.tsx';
 import { WorldSession } from '../map/session.ts';
 import { Dialog } from './fields.tsx';
 import { Library } from './Library.tsx';
 import { Preferences } from './Preferences.tsx';
 import { WorldManager } from './WorldManager.tsx';
+
+const Editor = lazy(() => import('../editor/Editor.tsx').then(module => ({ default: module.Editor })));
+const MapPage = lazy(() => import('../map/MapPage.tsx').then(module => ({ default: module.MapPage })));
 
 export function App() {
   const [catalog, setCatalog] = useState<Catalog>();
@@ -186,8 +187,9 @@ export function App() {
   if (!catalog) return <main className="toolbar">{notice || '読み込み中'}</main>;
   const reloadOnly = async () => { await reload(); };
   return <>
-    {editor ? <Editor key={editor.id} initial={editor} catalog={catalog} reload={reloadOnly} close={() => setEditor(undefined)}
-      saved={savedDefinition} updateSettings={settings} report={report}/> :
+    <Suspense fallback={<main className="toolbar">読み込み中</main>}>{editor ? <Editor key={editor.id} initial={editor} catalog={catalog} reload={reloadOnly} close={() => setEditor(undefined)}
+      saved={savedDefinition} updateSettings={settings} report={report}
+      liveReference={!!session?.world.placements.some(p => p.definition === editor.id)}/> :
       session ? <MapPage key={session.world.id} session={session} catalog={catalog} library={libraryOps}
         save={() => run(() => save())} exit={() => { session.setSpeed(0); if (session.dirty) setLeave(true); else void exit(); }}
         settings={() => setPreferences(true)} report={report} used={def => settings({ ...catalog.settings, recent: [def.id, ...catalog.settings.recent.filter(id => id !== def.id)].slice(0, 30) })}/> :
@@ -197,7 +199,7 @@ export function App() {
             await send('world/new', next); await reload();
           })} rename={world => { setRename(world); setName(world.name); }}
           remove={world => { if (window.confirm(`「${world.name}」を削除しますか？`)) run(async () => { await send('world/delete', { id: world.id }); await reload(); }); }}
-          settings={() => setPreferences(true)} edit={() => setLibrary(true)}/>}
+          settings={() => setPreferences(true)} edit={() => setLibrary(true)}/>}</Suspense>
     {preferences && <Dialog title="設定" close={() => setPreferences(false)}><Preferences catalog={catalog} reload={reloadOnly} update={settings} restore={restore} move={location}/></Dialog>}
     {library && <Dialog title="要素ライブラリ" close={() => setLibrary(false)}><Library catalog={catalog} select={edit} selected={null} {...libraryOps}/></Dialog>}
     {rename && <Dialog title="ワールド名を変更" close={() => setRename(undefined)}><form className="row" onSubmit={event => { event.preventDefault(); run(renameWorld); }}>

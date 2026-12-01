@@ -12,9 +12,8 @@ import type { Raster } from './pixels.ts';
 export const imageAccept = 'image/png,image/jpeg,image/webp';
 const tools = ['ペン', '消しゴム', 'バケツ', 'バケツ消去', 'スポイト', '直線', '矩形', '楕円', '矩形選択', '投げ縄'] as const;
 type Tool = typeof tools[number];
-type Edit = { bytes: number; apply: (doc: Document, redo: boolean) => Document };
+export type DrawingEdit = { bytes: number; apply: (doc: Document, redo: boolean) => Document };
 type Stroke = { start: Point; last: Point; points: Point[]; pixels?: Raster; original?: Raster };
-const budget = 128 * 1024 * 1024;
 
 export function downloadPng(element: HTMLCanvasElement, name: string) {
   return pngBlob(element).then(blob => {
@@ -25,9 +24,10 @@ export function downloadPng(element: HTMLCanvasElement, name: string) {
   });
 }
 
-export function Drawing({ doc, change, resizeDoc, settings, updateSettings, report, active }: {
-  doc: Document; change: (doc: Document) => void; resizeDoc: (width: number, height: number, scale: boolean) => void;
+export function Drawing({ doc, change, resizeDoc, settings, updateSettings, report, active, history }: {
+  doc: Document; change: (doc: Document, edit: DrawingEdit) => void; resizeDoc: (width: number, height: number, scale: boolean) => void;
   settings: Settings; updateSettings: (settings: Settings) => void; report: (message: string) => void; active: boolean;
+  history: { undo: boolean; redo: boolean; step: (forward: boolean) => void };
 }) {
   const [selected, setSelected] = useState(doc.layers[0]?.id);
   const [tool, setTool] = useState<Tool>('ペン');
@@ -50,13 +50,12 @@ export function Drawing({ doc, change, resizeDoc, settings, updateSettings, repo
   const drag = useRef<Stroke | null>(null);
   const camera = useRef<{ x: number; y: number } | null>(null);
   const space = useRef(false);
-  const undo = useRef<Edit[]>([]);
-  const redo = useRef<Edit[]>([]);
   const clipboard = useRef<{ image: Raster; mask: Uint8Array } | null>(null);
   const index = Math.max(0, doc.layers.findIndex(layer => layer.id === selected));
   const layer = doc.layers[index];
   const picking = tool === '矩形選択' || tool === '投げ縄';
   const currentMask = mask?.length === doc.width * doc.height ? mask : undefined;
+  useEffect(() => { setSize({ width: doc.width, height: doc.height }); setMask(undefined); }, [doc.width, doc.height]);
 
   function show(work = doc) {
     if (!view.current) return;
@@ -78,24 +77,12 @@ export function Drawing({ doc, change, resizeDoc, settings, updateSettings, repo
   }
   useEffect(() => { show(); showMask(); });
 
-  function push(edit: Edit, next: Document) {
-    redo.current = [];
-    if (edit.bytes > budget) {
-      report('この操作は履歴のメモリ上限を超えます');
-      undo.current = [];
-    } else {
-      undo.current.push(edit);
-      let bytes = undo.current.reduce((sum, item) => sum + item.bytes, 0);
-      while (undo.current.length > 50 || bytes > budget) bytes -= undo.current.shift()!.bytes;
-    }
-    change(next);
-  }
   function update(next: Document) {
     const images = new Set(doc.layers.map(layer => layer.pixels));
     const oldImages = new Set(next.layers.map(layer => layer.pixels));
     const bytes = [...doc.layers, ...next.layers].reduce((sum, layer, i) => sum +
       ((i < doc.layers.length ? !oldImages.has(layer.pixels) : !images.has(layer.pixels)) ? layer.pixels.data.byteLength : 0), 0);
-    push({ bytes, apply: (_source, forward) => forward ? next : doc }, next);
+    change(next, { bytes, apply: (_source, forward) => forward ? next : doc });
   }
   function updateLayer(patch: Partial<typeof layer>, position = index) {
     update({ ...doc, layers: doc.layers.map((value, index) => index === position ? { ...value, ...patch } : value) });
@@ -106,19 +93,14 @@ export function Drawing({ doc, change, resizeDoc, settings, updateSettings, repo
     if (!diff) return;
     const key = layer.id;
     const replace = (source: Document, image: Raster) => ({ ...source, layers: source.layers.map(item => item.id === key ? { ...item, key: undefined, pixels: image } : item) });
-    push({ bytes: diff.bytes, apply: (source, forward) => {
+    change(replace(doc, next), { bytes: diff.bytes, apply: (source, forward) => {
       const current = source.layers.find(item => item.id === key);
       return current ? replace(source, diff.apply(current.pixels, forward)) : source;
-    } }, replace(doc, next));
+    } });
   }
-  function history(forward: boolean) {
-    const origin = forward ? redo.current : undo.current, destination = forward ? undo.current : redo.current;
-    const item = origin.pop();
-    if (item) {
-      destination.push(item);
-      change(item.apply(doc, forward));
-      setMask(undefined);
-    }
+  function stepHistory(forward: boolean) {
+    history.step(forward);
+    setMask(undefined);
   }
   useEffect(() => {
     if (!active) return;
@@ -127,7 +109,7 @@ export function Drawing({ doc, change, resizeDoc, settings, updateSettings, repo
       if (event.code === 'Space') { space.current = true; event.preventDefault(); }
       if (event.key === 'Escape') { setMask(undefined); drag.current = null; show(); }
       if (event.key === 'Delete') { event.preventDefault(); selectionEdit('消去'); }
-      if (event.ctrlKey && event.key.toLowerCase() === 'z') { event.preventDefault(); history(event.shiftKey); }
+      if (event.ctrlKey && event.key.toLowerCase() === 'z') { event.preventDefault(); stepHistory(event.shiftKey); }
     };
     const up = (event: KeyboardEvent) => { if (event.code === 'Space') space.current = false; };
     window.addEventListener('keydown', keyboard);
@@ -215,16 +197,17 @@ export function Drawing({ doc, change, resizeDoc, settings, updateSettings, repo
     else if (stroke.pixels) pixels(stroke.pixels);
   }
   function selectionEdit(action: string) {
-    if (!layer || layer.locked || !currentMask) return;
+    if (!layer || layer.locked || (!currentMask && action !== '貼付')) return;
     const { x, y, rotation, scale } = transformFields;
     const image = copy(layer.pixels);
     if (action === '貼付') {
       const saved = clipboard.current;
       if (!saved || saved.image.width !== doc.width || saved.image.height !== doc.height) return;
-      for (let i = 0; i < currentMask.length; i++) if (saved.mask[i]) image.data.set(saved.image.data.subarray(i * 4, i * 4 + 4), i * 4);
+      for (let i = 0; i < saved.mask.length; i++) if (saved.mask[i]) image.data.set(saved.image.data.subarray(i * 4, i * 4 + 4), i * 4);
       pixels(image);
       return;
     }
+    if (!currentMask) return;
     if (['選択塗り', '消去', '切取'].includes(action)) {
       if (action === '切取') clipboard.current = { image: layer.pixels, mask: currentMask };
       for (let i = 0; i < currentMask.length; i++) if (currentMask[i]) image.data.set(action === '選択塗り' ? rgba(color) : [0, 0, 0, 0], i * 4);
@@ -255,7 +238,7 @@ export function Drawing({ doc, change, resizeDoc, settings, updateSettings, repo
         <NumberField label="不透明度 %" value={opacity} min={0} max={100} change={setOpacity}/>
         <NumberField label="許容差" value={tolerance} min={0} max={255} step={1} change={setTolerance}/>
         <Check label="塗りつぶし" checked={filled} change={setFilled}/><Check label="左右対称" checked={mirrorX} change={setMirrorX}/><Check label="上下対称" checked={mirrorY} change={setMirrorY}/>
-        <button onClick={() => history(false)} disabled={!undo.current.length}>Undo</button><button onClick={() => history(true)} disabled={!redo.current.length}>Redo</button>
+        <button onClick={() => stepHistory(false)} disabled={!history.undo}>Undo</button><button onClick={() => stepHistory(true)} disabled={!history.redo}>Redo</button>
       </div>
       <div className="row wrap palette">{settings.palette.map(value => <button key={value} title={value} aria-label={value} className="swatch" style={{ background: value }} onClick={() => setColor(value)}/>)}
         <button onClick={() => updateSettings({ ...settings, palette: [...new Set([...settings.palette, color])].slice(-48) })}>色を登録</button>
@@ -312,7 +295,7 @@ export function Drawing({ doc, change, resizeDoc, settings, updateSettings, repo
       <div className="row wrap compact">{(['x', 'y', 'rotation', 'scale'] as const).map((key, i) => <NumberField key={key} label={['移動X px', '移動Y px', '回転 °', '拡縮'][i]}
         value={transformFields[key]} min={[-1024, -1024, -180, .05][i]} max={[1024, 1024, 180, 20][i]} change={value => setTransform(old => ({ ...old, [key]: value }))}/>)}</div>
       <div className="row wrap">{['変形を適用', '選択複製', '左右反転', '上下反転', '選択塗り', '消去', '切取', '貼付'].map(action =>
-        <button key={action} disabled={!currentMask || !layer || layer.locked || (action === '貼付' && !clipboard.current)} onClick={() => selectionEdit(action)}>{action}</button>)}
+        <button key={action} disabled={!layer || layer.locked || (action === '貼付' ? !clipboard.current : !currentMask)} onClick={() => selectionEdit(action)}>{action}</button>)}
         <button onClick={() => setMask(undefined)}>選択解除</button>
       </div>
     </details>

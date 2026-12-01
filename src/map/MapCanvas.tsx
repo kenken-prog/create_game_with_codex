@@ -1,19 +1,22 @@
 import { useEffect, useRef } from 'react';
 import type { PointerEvent } from 'react';
-import { clamp, normAngle } from '../shared/model.ts';
+import { clamp, normAngle, makeDefinition } from '../shared/model.ts';
 import type { Definition, Placed, Point, Settings } from '../shared/model.ts';
-import { alongSegment, bound, capacity, compare, distance, fit, makePlacement, screenToWorld, visualBounds, visualHit, within, worldToScreen, zoomAt } from './layout.ts';
+import { alongSegment, bound, capacity, compare, distance, fit, makePlacement, screenToWorld, visualBounds, visualLocal, within, worldToScreen, zoomAt } from './layout.ts';
+import { stateImage } from './animation.ts';
 import { Scene } from './scene.ts';
 import type { WorldSession } from './session.ts';
+
+const emptySelection = new Set<string>();
 
 export type Mode = '選択' | '配置' | '連続配置' | '散布';
 export type PlacementOptions = { spacing: number; count: number; size: boolean; minScale: number; maxScale: number; angle: boolean; minAngle: number; maxAngle: number; tile: boolean };
 export type Metrics = { fps: number; frame: number; count: number; pending: number; entities: number };
 export type CanvasTools = { zoom: (factor: number) => void; fit: () => void; cancel: () => void };
-type Gesture = { mode: 'pan' | 'move' | 'scale' | 'rotate' | 'stroke' | 'area'; from: Point; last: Point; startScreen: Point; carry: number; originals: Placed[]; placed: Placed[]; camera: Point; definition?: Definition };
+type Gesture = { mode: 'pan' | 'move' | 'scale' | 'rotate' | 'stroke' | 'area'; from: Point; last: Point; startScreen: Point; carry: number; originals: Placed[]; placed: Placed[]; camera: Point; definition?: Definition; remaining: number; order: number };
 type Props = {
   session: WorldSession; selectedDef: Definition | undefined; mode: Mode; options: PlacementOptions;
-  hidden: Set<string>; locked: Set<string>; settings: Settings; command: string | null; clearCommand: () => void;
+  hidden: Set<string>; locked: Set<string>; settings: Settings; observing: boolean; command: string | null; clearCommand: () => void;
   contextMenu: (x: number, y: number, hits: Placed[]) => void; refresh: () => void; report: (notice: string) => void;
   tools: (tools: CanvasTools) => void; metrics: (metrics: Metrics) => void;
 };
@@ -22,6 +25,7 @@ export function MapCanvas(props: Props) {
   const host = useRef<HTMLDivElement>(null);
   const latest = useRef(props);
   latest.current = props;
+  const renderer = useRef<Scene | null>(null);
   const gesture = useRef<Gesture | null>(null);
   const hover = useRef<Point | null>(null);
   const offsets = useRef(new Map<string, Partial<Placed>>());
@@ -32,6 +36,7 @@ export function MapCanvas(props: Props) {
   useEffect(() => {
     const element = host.current!;
     const scene = new Scene();
+    renderer.current = scene;
     const fitAll = () => {
       session.camera = fit(session.world, element.clientWidth, element.clientHeight);
       session.follow = null;
@@ -45,7 +50,7 @@ export function MapCanvas(props: Props) {
     const clearGesture = () => { gesture.current = null; hover.current = null; offsets.current.clear(); area.current = null; };
     latest.current.tools({ zoom, fit: fitAll, cancel: clearGesture });
     let frames = 0, drawn = 0, start = performance.now(), last = start;
-    const ghost = { ...makePlacement({ kind: 'object' } as Definition, { x: 0, y: 0 }, 0, 0), id: '__ghost' };
+    const ghost = { ...makePlacement(makeDefinition(), { x: 0, y: 0 }, 0, 0), id: '__ghost' };
     void scene.open(element, ms => {
       session.frame(ms);
       if (session.follow) {
@@ -55,8 +60,8 @@ export function MapCanvas(props: Props) {
           session.camera!.y = element.clientHeight / 2 - target.y * session.camera!.zoom;
         } else session.follow = null;
       }
-      const { selectedDef, mode, hidden, settings, command } = latest.current;
-      const canGhost = !session.world.sample && !command && selectedDef && hover.current && (mode === '配置' || mode === '連続配置');
+      const { selectedDef, mode, hidden, settings, command, observing } = latest.current;
+      const canGhost = !observing && !session.world.sample && !command && selectedDef && hover.current && (mode === '配置' || mode === '連続配置');
       if (canGhost) Object.assign(ghost, hover.current, { definition: selectedDef.id, layer: selectedDef.kind === 'terrain' ? 'terrain' : 'normal' });
       frames++;
       if (ms - start >= 500) {
@@ -68,8 +73,8 @@ export function MapCanvas(props: Props) {
       for (const [id, time] of session.touches) if (ms - time > 600) session.touches.delete(id);
       last = ms;
       return {
-        world: session.world, camera: session.camera!, defs: session.defs, hidden, selected: session.selected,
-        ghost: canGhost ? ghost : null, area: area.current, offsets: offsets.current, settings, touches: session.touches,
+        world: session.world, camera: session.camera!, defs: session.defs, hidden, selected: observing ? emptySelection : session.selected,
+        ghost: canGhost ? ghost : null, area: area.current, offsets: offsets.current, settings: observing ? { ...settings, debug: false } : settings, touches: session.touches,
         now: last, paths: session.simulation.plans, drawn: count => { drawn = count; },
       };
     }, message => latest.current.report(message)).catch(error => latest.current.report(String(error)));
@@ -89,6 +94,7 @@ export function MapCanvas(props: Props) {
     window.addEventListener('keydown', key); window.addEventListener('keyup', up); document.addEventListener('visibilitychange', visibility);
     return () => {
       scene.dispose();
+      renderer.current = null;
       element.removeEventListener('wheel', wheel);
       window.removeEventListener('keydown', key); window.removeEventListener('keyup', up); document.removeEventListener('visibilitychange', visibility);
     };
@@ -100,12 +106,19 @@ export function MapCanvas(props: Props) {
   };
   const find = (point: Point) => session.world.placements.filter(p => {
     const def = session.defs.get(p.definition);
-    return def && !props.hidden.has(p.layer) && !props.locked.has(p.layer) && visualHit(point, p, def);
+    if (!def || props.hidden.has(p.layer) || props.locked.has(p.layer)) return false;
+    const local = visualLocal(point, p, def);
+    if (p.state?.facing === -1 && !p.tile) local.x = 2 * def.size.width * def.anchor.x - local.x;
+    const size = p.tile ?? def.size;
+    if (local.x < 0 || local.y < 0 || local.x >= size.width || local.y >= size.height) return false;
+    const image = stateImage(def, p);
+    return !image || renderer.current?.isVisible(image, (local.x % def.size.width) / def.size.width,
+      (local.y % def.size.height) / def.size.height) !== false;
   }).sort((a, b) => compare(b, a));
   function append(drag: Gesture, point: Point, scale?: number, rotation = 0) {
     const def = drag.definition!;
-    if (drag.placed.length >= capacity(session.world, def.kind === 'entity') || !within(point, session.world)) return;
-    const p = makePlacement(def, point, session.world.elapsed, (session.world.placements.at(-1)?.order ?? 0) + drag.placed.length + 1, Math.random, scale);
+    if (drag.placed.length >= drag.remaining || !within(point, session.world)) return;
+    const p = makePlacement(def, point, session.world.elapsed, drag.order + drag.placed.length + 1, Math.random, scale);
     p.rotation = rotation;
     drag.placed.push(p);
   }
@@ -115,14 +128,15 @@ export function MapCanvas(props: Props) {
     const startDrag = (mode: Gesture['mode'], originals: Placed[] = []) => {
       event.currentTarget.setPointerCapture(event.pointerId);
       const next: Gesture = { mode, from: point, last: point, startScreen: pixel, carry: 0, originals, placed: [],
-        camera: { x: session.camera!.x, y: session.camera!.y }, definition: props.selectedDef };
+        camera: { x: session.camera!.x, y: session.camera!.y }, definition: props.selectedDef,
+        remaining: capacity(session.world, props.selectedDef?.kind === 'entity'), order: session.world.placements.reduce((max, p) => Math.max(max, p.order), 0) };
       gesture.current = next;
       return next;
     };
     if (event.button === 1 || (event.button === 0 && space.current)) {
       event.preventDefault(); session.follow = null; startDrag('pan'); return;
     }
-    if (event.button !== 0) return;
+    if (event.button !== 0 || props.observing) return;
     props.contextMenu(0, 0, []);
     if (props.command) {
       const target = session.world.placements.find(p => p.id === props.command);
@@ -214,7 +228,9 @@ export function MapCanvas(props: Props) {
       const offset = offsets.current.get(p.id);
       if (offset) changes.push({ id: p.id, before: p, after: { ...p, ...offset } });
     }
-    if (changes.length) {
+    if (drag.placed.length > capacity(session.world, drag.definition?.kind === 'entity')) {
+      props.report('配置の安全上限に達しました');
+    } else if (changes.length) {
       session.modify({ placements: changes });
       if (drag.placed.length === 1) { session.selected.clear(); session.selected.add(drag.placed[0].id); }
     }
@@ -224,5 +240,5 @@ export function MapCanvas(props: Props) {
   return <div className="map-canvas" ref={host} onPointerDown={start} onPointerMove={move} onPointerUp={finish}
     onPointerLeave={() => { if (!gesture.current) hover.current = null; }}
     onPointerCancel={() => { gesture.current = null; offsets.current.clear(); area.current = null; }}
-    onContextMenu={event => { event.preventDefault(); if (session.camera) props.contextMenu(event.clientX, event.clientY, find(screenToWorld(screen(event), session.camera))); }}/>
+    onContextMenu={event => { event.preventDefault(); if (session.camera && !props.observing) props.contextMenu(event.clientX, event.clientY, find(screenToWorld(screen(event), session.camera))); }}/>
 }
