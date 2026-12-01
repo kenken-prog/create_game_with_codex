@@ -3,6 +3,8 @@ import { imageUrl } from '../shared/api.ts';
 import type { Definition, Placed, Point, Settings, World } from '../shared/model.ts';
 import { compare, screenToWorld, visualBounds } from './layout.ts';
 import type { Camera } from './layout.ts';
+import { nightAlpha } from './clock.ts';
+import { body } from './terrain.ts';
 import { animationPose, phaseFor, stateImage, visibleState } from './animation.ts';
 
 export type SpriteView = { root: Container; graphic: Sprite | TilingSprite; shadow: Graphics; shadowKey: string; tex: Texture };
@@ -44,7 +46,7 @@ export function configureSprite(view: SpriteView, p: Placed, def: Definition, el
 export type SceneFrame = {
   world: World; camera: Camera; defs: Map<string, Definition>; hidden: Set<string>; selected: Set<string>;
   ghost: Placed | null; area: { from: Point; to: Point } | null; offsets: Map<string, Partial<Placed>>;
-  settings: Settings; touches?: Map<string, number>; now?: number; drawn: (count: number) => void;
+  settings: Settings; touches?: Map<string, number>; now?: number; paths?: Map<string, { path: Point[] }>; drawn: (count: number) => void;
 };
 
 type CachedTexture = { texture: Texture; source: HTMLImageElement };
@@ -54,6 +56,9 @@ export class Scene {
   private terrain = new Graphics();
   private sprites = new Container();
   private guides = new Graphics();
+  private tint = new Graphics();
+  private previousOrder: Container[] = [];
+  private host?: HTMLElement;
   private views = new Map<string, SpriteView>();
   private textures = new Map<string, CachedTexture>();
   private pending = new Map<string, HTMLImageElement>();
@@ -63,14 +68,15 @@ export class Scene {
   private raf = 0;
 
   async open(host: HTMLElement, frame: (ms: number) => SceneFrame, fail: (message: string) => void) {
-    await this.app.init({ resizeTo: host, background: '#1a2028', antialias: false, resolution: window.devicePixelRatio, autoDensity: true,
+    this.host = host;
+    await this.app.init({ width: host.clientWidth, height: host.clientHeight, background: '#1a2028', antialias: false, resolution: window.devicePixelRatio, autoDensity: true,
       autoStart: false, preference: 'webgl', powerPreference: 'high-performance' });
     this.loaded = true;
     if (this.dead) { this.destroy(); return; }
     host.appendChild(this.app.canvas);
     this.app.canvas.setAttribute('aria-label', 'ワールドマップ');
     this.app.stage.addChild(this.worldRoot);
-    this.worldRoot.addChild(this.terrain, this.sprites, this.guides);
+    this.worldRoot.addChild(this.terrain, this.sprites, this.tint, this.guides);
     const tick = (ms: number) => {
       if (this.dead) return;
       try { this.render(frame(ms), fail); }
@@ -98,28 +104,33 @@ export class Scene {
   }
   private render(frame: SceneFrame, fail: (message: string) => void) {
     const { world, camera, defs, hidden, selected, ghost, offsets, area } = frame;
-    this.app.resize();
     const screen = this.app.renderer.screen;
+    const host = this.host!;
+    if (host.clientWidth && host.clientHeight && (screen.width !== host.clientWidth || screen.height !== host.clientHeight))
+      this.app.renderer.resize(host.clientWidth, host.clientHeight);
     const top = screenToWorld({ x: 0, y: 0 }, camera), bottom = screenToWorld({ x: screen.width, y: screen.height }, camera);
     this.worldRoot.position.set(camera.x, camera.y);
     this.worldRoot.scale.set(camera.zoom);
     const key = `${world.width}:${world.height}:${world.ground}`;
     if (this.groundKey !== key) {
       this.terrain.clear().rect(0, 0, world.width, world.height).fill(world.ground);
+      this.tint.clear().rect(0, 0, world.width, world.height).fill(0x0c1648);
       this.groundKey = key;
     }
+    this.tint.alpha = world.overlay ? nightAlpha(world.minute) : 0;
     const active: Placed[] = [];
     for (const p of world.placements) {
       const def = defs.get(p.definition);
       if (!def || hidden.has(p.layer)) continue;
       const candidate = offsets.has(p.id) ? { ...p, ...offsets.get(p.id) } : p;
-      const bounds = visualBounds(candidate, def, 6);
-      if (bounds.right >= top.x && bounds.bottom >= top.y && bounds.left <= bottom.x && bounds.top <= bottom.y) active.push(candidate);
+      const pad = Math.max(candidate.tile?.width ?? 0, candidate.tile?.height ?? 0, def.size.width, def.size.height) * candidate.scale * 2.25;
+      if (candidate.x + pad >= top.x && candidate.y + pad >= top.y && candidate.x - pad <= bottom.x && candidate.y - pad <= bottom.y) active.push(candidate);
     }
     active.sort(compare);
     if (ghost) active.push(ghost);
     this.guides.clear();
     const shown = new Set<string>();
+    const order: Container[] = [];
     for (const p of active) {
       const def = defs.get(p.definition)!;
       const image = stateImage(def, p);
@@ -141,7 +152,23 @@ export class Scene {
       if (touch !== undefined && touch >= .6) frame.touches?.delete(p.id);
       configureSprite(view, p, def, world.elapsed, touch !== undefined && touch < .6 ? touch : undefined);
       view.root.alpha = p === ghost ? .55 : 1;
-      this.sprites.addChild(view.root);
+      order.push(view.root);
+      if (frame.settings.debug && frame.settings.hitboxes) {
+        const hit = body(p, def);
+        if (hit?.circle) this.guides.circle(hit.center.x, hit.center.y, hit.halfWidth).stroke({ color: '#ffa77e', width: 1 / camera.zoom });
+        else if (hit) {
+          const angle = hit.angle * Math.PI / 180, c = Math.cos(angle), s = Math.sin(angle);
+          const points = [[-hit.halfWidth, -hit.halfHeight], [hit.halfWidth, -hit.halfHeight], [hit.halfWidth, hit.halfHeight], [-hit.halfWidth, hit.halfHeight]]
+            .flatMap(([x, y]) => [hit.center.x + c * x - s * y, hit.center.y + s * x + c * y]);
+          this.guides.poly(points).stroke({ color: '#ffa77e', width: 1 / camera.zoom });
+        }
+      }
+      const path = frame.settings.debug && frame.settings.paths && frame.paths?.get(p.id)?.path;
+      if (path && path.length) {
+        this.guides.moveTo(p.x, p.y);
+        for (const point of path) this.guides.lineTo(point.x, point.y);
+        this.guides.stroke({ color: '#f7d969', width: 1 / camera.zoom });
+      }
       if (selected.has(p.id)) {
         const box = visualBounds(p, def);
         const unit = 1 / camera.zoom;
@@ -153,6 +180,11 @@ export class Scene {
     }
     for (const [key, view] of this.views) {
       if (!shown.has(key)) { view.root.destroy({ children: true }); this.views.delete(key); }
+    }
+    if (order.length !== this.previousOrder.length || order.some((root, index) => root !== this.previousOrder[index])) {
+      this.sprites.removeChildren();
+      for (const root of order) this.sprites.addChild(root);
+      this.previousOrder = order;
     }
     if (area) {
       const { from, to } = area;

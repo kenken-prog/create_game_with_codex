@@ -4,9 +4,9 @@ import type { Catalog } from './model.ts';
 const client = newId();
 export const imageUrl = (id: string) => `/api/png/${id}`;
 
-export async function request<T>(path: string, payload?: unknown, binary = false): Promise<T> {
+export async function request<T>(path: string, payload?: unknown, binary = false, keepalive = false): Promise<T> {
   const init: RequestInit = payload === undefined ? {} : {
-    method: 'POST',
+    method: 'POST', keepalive,
     headers: { 'x-sandbox-client': client, 'content-type': binary ? 'application/octet-stream' : 'application/json' },
     body: binary ? payload as Blob : JSON.stringify(payload),
   };

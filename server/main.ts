@@ -3,6 +3,7 @@ import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gameServer, seedGround } from './http.ts';
 import { Store } from './store.ts';
+import { seedSamples } from './samples.ts';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const production = process.argv.includes('--production');
@@ -13,6 +14,7 @@ if (production && !existsSync(resolve(dist, 'index.html'))) throw new Error('ビ
 const data = resolve(process.env.SANDBOX_DATA ?? resolve(root, 'data'));
 const store = new Store(data, process.env.SANDBOX_DATA ? resolve(data, '.data-location.json') : resolve(root, '.data-location.json'));
 seedGround(store);
+seedSamples(store);
 const vite = production ? undefined : await (await import('vite')).createServer({
   root, server: { middlewareMode: true, hmr: false }, appType: 'spa',
 });

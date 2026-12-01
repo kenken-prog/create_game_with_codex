@@ -1,2 +1,5 @@
 import { createRoot } from 'react-dom/client';
-createRoot(document.getElementById('root')!).render(<main>箱庭</main>);
+import { App } from './ui/App.tsx';
+import './style.css';
+
+createRoot(document.getElementById('root')!).render(<App/>);
