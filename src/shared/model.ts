@@ -81,7 +81,9 @@ export const world = z.object({
 });
 export const materialTypes = ['guide', 'part', 'finished'] as const;
 export const material = z.object({ id, name: named, kind: z.enum(materialTypes), tags, image: imageId, sample: z.boolean() });
-export const tag = z.object({ id, name: named });
+export const tagUses = ['terrain', 'behavior', 'organize'] as const;
+export const tag = z.object({ id, name: named, usage: z.enum(tagUses).default('organize') });
+export type Tag = z.infer<typeof tag>;
 export const settings = z.object({
   theme: z.enum(['light', 'dark']), worldAuto: z.boolean(), worldInterval: integer(10, 600), draftAuto: z.boolean(),
   favorites: z.array(id), recent: z.array(id).max(30), palette: z.array(z.string().regex(/^#[0-9a-f]{8}$/i)).max(48),

@@ -30,7 +30,7 @@ export class Spatial<T> {
 export const boxAt = (p: Point, radius: number): Bounds => ({ left: p.x - radius, right: p.x + radius, top: p.y - radius, bottom: p.y + radius });
 
 type Body = { center: Point; halfWidth: number; halfHeight: number; angle: number; circle: boolean };
-export function body(p: Placed, def: Definition, position: Point = p): Body | null {
+export function body(p: Pick<Placed, 'x' | 'y' | 'scale' | 'rotation'>, def: Definition, position: Point = p): Body | null {
   const s = def.collision;
   if (s.kind === 'none') return null;
   const rotated = rotate(s.x * p.scale, s.y * p.scale, p.rotation);

@@ -1,6 +1,6 @@
 import { PNG } from 'pngjs';
 import { GROUND, makeDefinition, makeWorld } from '../src/shared/model.ts';
-import type { Definition, Kind, Material, World } from '../src/shared/model.ts';
+import type { Definition, Kind, World } from '../src/shared/model.ts';
 import { makePlacement } from '../src/map/layout.ts';
 import type { Store } from './store.ts';
 
@@ -63,7 +63,8 @@ const animal = (main: number, trim: number, form: number, asleep = false): Paint
 export function seedSamples(store: Store) {
   const original = store.snapshot();
   if (original.worlds.some(world => world.id === 'sample-world')) return;
-  const water = 'sample-water-tag', animalTag = 'sample-animal-tag';
+  const water = original.tags.find(tag => tag.id === 'sample-water-tag' || tag.usage === 'terrain' && tag.name === '水域')?.id ?? GROUND;
+  const animalTag = original.tags.find(tag => tag.id === 'sample-animal-tag' || tag.usage === 'behavior' && tag.name === '小動物')?.id;
   const defs: Definition[] = [];
   function add(id: string, kind: Kind, name: string, category: string, paint: Paint, display: number) {
     const def = makeDefinition(kind, `sample-${id}`);
@@ -85,13 +86,13 @@ export function seedSamples(store: Store) {
   const cabin = add('house', 'object', '小屋', '建造物', house, 75);
   cabin.collision = { kind: 'rect', x: 0, y: -10, width: 43, height: 21 };
   const rabbit = add('rabbit', 'entity', 'ウサギ', '動物', animal(0xf0dfcaff, 0xd19e9bff, 0), 48);
-  rabbit.tags = [animalTag];
+  rabbit.tags = animalTag ? [animalTag] : [];
   rabbit.visuals.sleep = { ...rabbit.visuals.base, image: store.addImage(art(animal(0xe8dac6ff, 0xd19e9bff, 0, true))) };
   const fish = add('fish', 'entity', '魚', '動物', animal(0xf3ae62ff, 0xba754fff, 1), 40);
   fish.entity.allowed = [water]; fish.entity.speed = 25;
   fish.animations.move.preset = 'walk'; fish.animations.move.amplitude = 2;
   const duck = add('duck', 'entity', 'アヒル', '動物', animal(0xeeddacff, 0xcbbc87ff, 2), 49);
-  duck.entity.allowed = [GROUND, water]; duck.entity.follow = [animalTag];
+  duck.entity.allowed = [GROUND, water]; duck.entity.follow = animalTag ? [animalTag] : [];
   const world: World = { ...makeWorld('サンプルワールド', 896, 672, '#779667'), id: 'sample-world', sample: true };
   function place(def: Definition, x: number, y: number, scale = 1, rotation = 0) {
     const next = makePlacement(def, { x, y }, 0, world.placements.length + 1, Math.random, scale);
@@ -103,25 +104,8 @@ export function seedSamples(store: Store) {
   for (const [x, y, scale] of [[230, 301, 1.1], [260, 370, .9], [370, 211, 1], [701, 365, 1.3], [675, 260, .9], [456, 495, 1.1], [626, 515, .9]])
     place(oak, x, y, scale);
   place(rabbit, 355, 354); place(rabbit, 425, 386, .88); place(duck, 502, 339); place(fish, 573, 337); place(fish, 621, 367, .84);
-  const materials: Material[] = [
-    ...['正面アタリ', '横顔アタリ', '全身アタリ'].map((name, index): Material => ({
-      id: `sample-guide-${index}`, name, kind: 'guide', tags: [], sample: true, image: store.addImage(art(({ ellipse, rect }) => {
-        ellipse(32, 24, 15 + index * 2, 17, 0x57779bff, true);
-        ellipse(32, 46, 22 - index * 3, 13, 0x57779bff, true);
-        rect(31, 8, 1, 44, 0x7896b2aa); rect(12, 24, 39, 1, 0x7896b2aa);
-      })),
-    })),
-    ...['目', '口', 'ほお'].map((name, index): Material => ({
-      id: `sample-part-${index}`, name, kind: 'part', tags: [], sample: true, image: store.addImage(art(({ ellipse }) => {
-        ellipse(24 + index * 4, 28 + index * 4, 3 + index, 5 - index, index === 2 ? 0xdc918cff : 0x28374bff);
-        if (index !== 1) ellipse(40, 28 + index * 4, 3 + index, 5 - index, index === 2 ? 0xdc918cff : 0x28374bff);
-      })),
-    })),
-  ];
   store.update(data => {
-    for (const [id, name] of [[water, '水域'], [animalTag, '小動物']]) if (!data.tags.some(tag => tag.id === id)) data.tags.push({ id, name });
     data.definitions.push(...defs.filter(def => !data.definitions.some(item => item.id === def.id)));
-    data.materials.push(...materials.filter(material => !data.materials.some(item => item.id === material.id)));
     data.worlds.push(world);
   });
 }

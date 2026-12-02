@@ -4,7 +4,8 @@ import { Buffer } from 'node:buffer';
 import { crc32 } from 'node:zlib';
 import { fromBuffer } from 'yauzl';
 import { ZipFile } from 'yazl';
-import { catalog, defaultSettings, imageReferences, imageId, newId, resetPlacementIds } from '../src/shared/model.ts';
+import { catalog, defaultSettings, GROUND, imageReferences, imageId, newId, resetPlacementIds } from '../src/shared/model.ts';
+import { addInitialTags, definitionTagIds, legacyTagUsage, tagNameKey } from './tags.ts';
 import { checkReferences, pngSize, RequestError, Store } from './store.ts';
 
 export const ZIP_LIMIT = 96 * 1024 * 1024;
@@ -21,6 +22,8 @@ export async function exportArchive(store: Store, kind: ArchiveKind, key?: strin
     data.definitions = data.definitions.filter(def => kind === 'element' ? def.id === key : definitions.has(def.id));
     if ((kind === 'element' && !data.definitions.length) || (kind === 'world' && !data.worlds.length))
       throw new RequestError('書き出し対象がありません', 404);
+    const tags = new Set([GROUND, ...data.definitions.flatMap(definitionTagIds)]);
+    data.tags = data.tags.filter(tag => tags.has(tag.id));
   }
   const manifest = Buffer.from(JSON.stringify({ version: 1, kind }));
   const metadata = Buffer.from(JSON.stringify(data));
@@ -91,7 +94,14 @@ export async function importArchive(store: Store, buffer: Buffer, confirmed: boo
   const manifest = parse('manifest.json') as { version?: number; kind?: string } | null;
   if (manifest?.version !== 1 || !['element', 'world', 'backup'].includes(manifest.kind ?? ''))
     throw new RequestError('対応していないZIP形式です');
-  const data = catalog.parse(parse('data.json'));
+  const raw = parse('data.json');
+  const data = catalog.parse(raw);
+  const oldTags = (raw as { tags: { usage?: string }[] }).tags;
+  if (oldTags.some(tag => tag.usage === undefined)) {
+    const legacy = data.tags.map((tag, index) => oldTags[index].usage === undefined ? { id: tag.id, name: tag.name } : tag);
+    data.tags = legacyTagUsage(legacy, [...data.definitions, ...data.drafts]);
+    if (manifest.kind === 'backup') addInitialTags(data.tags);
+  }
   if ((manifest.kind === 'element' && (data.definitions.length !== 1 || data.worlds.length)) ||
     (manifest.kind === 'world' && data.worlds.length !== 1) || (manifest.kind !== 'backup' && (data.drafts.length || data.materials.length)))
     throw new RequestError('ZIPの種類と内容が一致しません');
@@ -116,13 +126,14 @@ export async function importArchive(store: Store, buffer: Buffer, confirmed: boo
   store.update(current => {
     const rename = new Map<string, string>();
     for (const tag of data.tags) {
-      const existing = current.tags.find(candidate => candidate.id === tag.id);
-      if (existing?.name === tag.name || tag.id === 'ground') continue;
-      const id = existing ? newId() : tag.id;
+      if (tag.id === GROUND) continue;
+      const matched = current.tags.find(candidate => candidate.usage === tag.usage && tagNameKey(candidate.name) === tagNameKey(tag.name));
+      if (matched) { rename.set(tag.id, matched.id); continue; }
+      const id = current.tags.some(candidate => candidate.id === tag.id) ? newId() : tag.id;
       rename.set(tag.id, id);
       current.tags.push({ ...tag, id });
     }
-    const mapTags = (keys: string[]) => keys.map(key => rename.get(key) ?? key);
+    const mapTags = (keys: string[]) => [...new Set(keys.map(key => rename.get(key) ?? key))];
     const definitions = new Map<string, string>();
     for (const def of data.definitions) {
       const key = current.definitions.some(existing => existing.id === def.id) || current.drafts.some(draft => draft.id === def.id) ? newId() : def.id;

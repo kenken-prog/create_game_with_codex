@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
 import type { Catalog, Settings } from '../shared/model.ts';
-import { newId } from '../shared/model.ts';
-import { exportUrl, message, request, send } from '../shared/api.ts';
+import { exportUrl, message, request } from '../shared/api.ts';
 import { Check, FileButton, NumberField, Select } from './fields.tsx';
+import { TagManager } from './Tags.tsx';
 
 export function Preferences({ catalog, update, reload, restore, move }: {
   catalog: Catalog; update: (settings: Settings) => void; reload: () => Promise<void>;
@@ -12,8 +12,6 @@ export function Preferences({ catalog, update, reload, restore, move }: {
   const [root, setRoot] = useState('');
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
-  const [tag, setTag] = useState('');
-  const [tagId, setTagId] = useState('');
   const { settings } = catalog;
   const refreshStorage = () => request<{ root: string; bytes: number }>('storage').then(setStorage);
   useEffect(() => { void refreshStorage().catch(error => setNotice(message(error))); }, []);
@@ -50,16 +48,7 @@ export function Preferences({ catalog, update, reload, restore, move }: {
         }}/>
       </>}
     </div></fieldset>
-    <details><summary>タグ管理</summary><div className="row wrap">
-      <label>編集対象<select value={tagId} onChange={event => {
-        setTagId(event.target.value);
-        setTag(catalog.tags.find(item => item.id === event.target.value)?.name ?? '');
-      }}><option value="">新規タグ</option>{catalog.tags.filter(item => item.id !== 'ground').map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
-      <label>タグ名<input value={tag} maxLength={120} onChange={event => setTag(event.target.value)}/></label>
-      <button disabled={busy || !tag.trim()} onClick={() => void run(async () => {
-        await send('tag/save', { id: tagId || newId(), name: tag.trim() }); setTag(''); setTagId(''); await reload();
-      })}>タグを保存</button>
-    </div></details>
+    <TagManager tags={catalog.tags} reload={reload}/>
     <output aria-live="polite">{notice}</output>
   </div>;
 }

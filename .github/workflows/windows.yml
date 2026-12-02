@@ -80,6 +80,13 @@ jobs:
           if (Test-Path $chrome) { "SANDBOX_CHROMIUM=$chrome" >> $env:GITHUB_ENV }
           else { npx playwright install chromium }
       - run: npm run test:e2e
+      - name: Keep editor acceptance screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: v1.3-editor-screenshots
+          path: test-results/v13-editor.pw.ts-*/**/*.png
+          if-no-files-found: warn
 
       - name: Measure normal browser load
         run: npm run test:performance -- normal

@@ -1,10 +1,11 @@
 import { useState } from 'react';
-import { Check, Hours, NumberField, Select, TagPicker } from '../ui/fields.tsx';
+import { Check, Hours, NumberField, Select } from '../ui/fields.tsx';
+import { TagPicker } from '../ui/Tags.tsx';
 import { makeDefinition, kinds, presets } from '../shared/model.ts';
 import type { Catalog, Definition, VisualState } from '../shared/model.ts';
 
 type Props = { def: Definition; change: (definition: Definition) => void; tags: Catalog['tags'] };
-export function BasicSettings({ def, change, tags, referenced }: Props & { referenced: boolean }) {
+export function BasicSettings({ def, change, tags, referenced, reload }: Props & { referenced: boolean; reload: () => Promise<void> }) {
   const e = def.entity, spawn = def.spawn;
   const [sizeLock, setSizeLock] = useState(true);
   const update = (patch: Partial<Definition>) => change({ ...def, ...patch });
@@ -25,14 +26,14 @@ export function BasicSettings({ def, change, tags, referenced }: Props & { refer
         update({ kind, anchor: defaults.anchor, collision: defaults.collision, shadow: defaults.shadow,
           spawn: kind === 'entity' ? { ...def.spawn, max: Math.min(def.spawn.max, 500) } : def.spawn });
       }}/>}
-    <TagPicker label="タグ" tags={tags} values={def.tags} change={values => update({ tags: values })}/>
+    <TagPicker label="タグ" tags={tags} reload={reload} values={def.tags} change={values => update({ tags: values })}/>
     <div className="row wrap">
       <NumberField label="表示幅" min={.01} max={8192} value={def.size.width} change={width => resize('width', width)}/>
       <NumberField label="表示高" min={.01} max={8192} value={def.size.height} change={height => resize('height', height)}/>
       <Check label="縦横比を固定" checked={sizeLock} change={setSizeLock}/>
     </div>
     {def.kind === 'terrain' && <>
-      <TagPicker label="地形タグ" tags={tags} values={def.terrain.tags} change={values => update({ terrain: { ...def.terrain, tags: values } })}/>
+      <TagPicker label="地形タグ" usage="terrain" tags={tags} reload={reload} values={def.terrain.tags} change={values => update({ terrain: { ...def.terrain, tags: values } })}/>
       <NumberField label="地形速度倍率" min={.1} max={5} value={def.terrain.speed} change={speed => update({ terrain: { ...def.terrain, speed } })}/>
     </>}
     {def.kind === 'entity' && <>
@@ -46,7 +47,7 @@ export function BasicSettings({ def, change, tags, referenced }: Props & { refer
         <Hours label="活動時間" value={e.hours} change={hours => entity({ hours })}/>
         <Check label="エネルギー消費" checked={e.energy} change={energy => entity({ energy })}/>
         {(['approach', 'flee', 'follow'] as const).map((key, i) =>
-          <TagPicker key={key} label={['接近対象', '逃走対象', '追従対象'][i]} tags={tags} values={e[key]} change={values => entity({ [key]: values })}/>)}
+          <TagPicker key={key} label={['接近対象', '逃走対象', '追従対象'][i]} usage="behavior" tags={tags} reload={reload} values={e[key]} change={values => entity({ [key]: values })}/>)}
         <Check label="縄張り" checked={e.territory} change={territory => entity({ territory })}/>
         {e.territory && <NumberField label="縄張り半径" min={1} max={8192} value={e.radius} change={radius => entity({ radius })}/>}
         <NumberField label="サイズ個体差 ±%" min={0} max={100} value={e.sizeVariation} change={sizeVariation => entity({ sizeVariation })}/>
@@ -54,8 +55,8 @@ export function BasicSettings({ def, change, tags, referenced }: Props & { refer
       </details>
       <details><summary>通行条件</summary>
         <Check label="全地形を許可" checked={e.allTerrain} change={allTerrain => entity({ allTerrain })}/>
-        {!e.allTerrain && <TagPicker label="通行可能タグ" tags={tags} values={e.allowed} change={allowed => entity({ allowed })}/>}
-        {tags.map(tag => <NumberField key={tag.id} label={`${tag.name}の速度補正`} min={.1} max={5} value={e.terrainSpeed[tag.id] ?? 1}
+        {!e.allTerrain && <TagPicker label="通行可能タグ" usage="terrain" tags={tags} reload={reload} values={e.allowed} change={allowed => entity({ allowed })}/>}
+        {tags.filter(tag => tag.usage === 'terrain' || tag.id in e.terrainSpeed).map(tag => <NumberField key={tag.id} label={`${tag.name}の速度補正`} min={.1} max={5} value={e.terrainSpeed[tag.id] ?? 1}
           change={value => {
             const terrainSpeed = { ...e.terrainSpeed };
             if (value === 1) delete terrainSpeed[tag.id]; else terrainSpeed[tag.id] = value;
@@ -66,7 +67,7 @@ export function BasicSettings({ def, change, tags, referenced }: Props & { refer
     {def.kind !== 'terrain' && <details><summary>自然発生・デスポーン</summary>
       <Check label="自然発生" checked={spawn.enabled} change={enabled => update({ spawn: { ...spawn, enabled } })}/>
       {spawn.enabled && <>
-        <TagPicker label="発生可能地形" tags={tags} values={spawn.terrain} change={terrain => update({ spawn: { ...spawn, terrain } })}/>
+        <TagPicker label="発生可能地形" usage="terrain" tags={tags} reload={reload} values={spawn.terrain} change={terrain => update({ spawn: { ...spawn, terrain } })}/>
         <Hours label="発生時間" value={spawn.hours} change={hours => update({ spawn: { ...spawn, hours } })}/>
         {(['interval', 'chance', 'max', 'count'] as const).map((key, i) => <NumberField key={key}
           label={['抽選間隔 秒', '確率 %', '最大個体数', '1回の個体数'][i]} min={[1, 0, 1, 1][i]}
@@ -79,16 +80,10 @@ export function BasicSettings({ def, change, tags, referenced }: Props & { refer
   </div>;
 }
 export function HitSettings({ def, change }: Omit<Props, 'tags'>) {
-  const shape = def.collision;
   return <div className="settings-fields">
     <NumberField label="アンカー X %" min={0} max={100} value={def.anchor.x * 100} change={x => change({ ...def, anchor: { ...def.anchor, x: x / 100 } })}/>
     <NumberField label="アンカー Y %" min={0} max={100} value={def.anchor.y * 100} change={y => change({ ...def, anchor: { ...def.anchor, y: y / 100 } })}/>
-    {def.kind === 'terrain' ? <output>地形マスク · アルファ値128以上</output> : <>
-      <Select label="衝突形状" value={shape.kind} options={['none', 'circle', 'rect']} change={kind => change({ ...def, collision: { ...shape, kind } })}/>
-      {shape.kind !== 'none' && (['x', 'y', 'width', 'height'] as const).filter(key => key !== 'height' || shape.kind === 'rect').map((key, i) =>
-        <NumberField key={key} label={['判定X', '判定Y', shape.kind === 'circle' ? '判定直径' : '判定幅', '判定高'][i]}
-          value={shape[key]} min={i < 2 ? -8192 : .01} max={8192} change={value => change({ ...def, collision: { ...shape, [key]: value } })}/>)}
-    </>}
+    <output>地形マスク · アルファ値128以上</output>
   </div>;
 }
 export function AnimationSettings({ def, change, state }: Omit<Props, 'tags'> & { state: VisualState }) {

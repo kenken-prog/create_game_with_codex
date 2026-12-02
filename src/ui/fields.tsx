@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import type { Band, Catalog } from '../shared/model.ts';
+import type { Band } from '../shared/model.ts';
 
 export function NumberField({ label, value, min, max, step = 'any', change }: {
   label: string; value: number; min: number; max: number; step?: number | 'any'; change: (value: number) => void;
@@ -20,10 +20,6 @@ export function Select<T extends string>({ label, value, options, change }: { la
   return <label>{label}<select aria-label={label} value={value} onChange={event => change(event.target.value as T)}>
     {options.map(key => <option key={key} value={key}>{labels[key] ?? key}</option>)}
   </select></label>;
-}
-export function TagPicker({ label, values, tags, change }: { label: string; values: string[]; tags: Catalog['tags']; change: (values: string[]) => void }) {
-  return <fieldset><legend>{label}</legend><div className="checks">{tags.map(tag => <Check key={tag.id} label={tag.name} checked={values.includes(tag.id)}
-    change={checked => change(checked ? [...values, tag.id] : values.filter(id => id !== tag.id))}/>)}</div></fieldset>;
 }
 export const clockText = (minute: number) => `${Math.floor(minute / 60).toString().padStart(2, '0')}:${(Math.floor(minute) % 60).toString().padStart(2, '0')}`;
 export const clockValue = (value: string) => Number(value.slice(0, 2)) * 60 + Number(value.slice(3));

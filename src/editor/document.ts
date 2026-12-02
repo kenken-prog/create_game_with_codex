@@ -65,6 +65,7 @@ export async function loadDocument(art: Art): Promise<Document> {
   }
   return { width, height, layers: layers.length ? layers : [newLayer(width, height, 1)], reference };
 }
+const paintSurfaces = new WeakMap<HTMLCanvasElement, HTMLCanvasElement>();
 export function paintDocument(doc: Document, destination = canvas(doc.width, doc.height), showReference = false) {
   const ctx = context(destination);
   ctx.clearRect(0, 0, doc.width, doc.height);
@@ -78,10 +79,15 @@ export function paintDocument(doc: Document, destination = canvas(doc.width, doc
     ctx.drawImage(ref.bitmap, 0, 0);
     ctx.restore();
   }
-  if (doc.direct) ctx.drawImage(drawPixels(doc.direct.pixels), 0, 0);
+  let scratch = paintSurfaces.get(destination);
+  if (!scratch || scratch.width !== doc.width || scratch.height !== doc.height) {
+    scratch = canvas(doc.width, doc.height);
+    paintSurfaces.set(destination, scratch);
+  }
+  if (doc.direct) ctx.drawImage(drawPixels(doc.direct.pixels, scratch), 0, 0);
   for (const layer of doc.layers) if (layer.visible) {
     ctx.globalAlpha = layer.opacity;
-    ctx.drawImage(drawPixels(layer.pixels), 0, 0);
+    ctx.drawImage(drawPixels(layer.pixels, scratch), 0, 0);
   }
   ctx.globalAlpha = 1;
   return destination;

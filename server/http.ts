@@ -5,6 +5,7 @@ import { extname, resolve, sep } from 'node:path';
 import { z, ZodError } from 'zod';
 import { definition, editable, GROUND, id, material, settings, tag, world } from '../src/shared/model.ts';
 import { exportArchive, importArchive, ZIP_LIMIT } from './archive.ts';
+import { tagNameKey, tagReferences } from './tags.ts';
 import { changeDefinition, RequestError, Store } from './store.ts';
 
 const clientHeader = (req: IncomingMessage) => id.parse(req.headers['x-sandbox-client']);
@@ -156,7 +157,22 @@ export function gameServer(store: Store, staticRoot: string, dev?: (req: Incomin
         case '/api/tag/save': {
           const next = tag.parse(payload);
           if (next.id === GROUND) throw new RequestError('基本地面タグは固定です');
-          store.update(data => { data.tags = [...data.tags.filter(item => item.id !== next.id), next]; });
+          store.update(data => {
+            if (data.tags.some(item => item.id !== next.id && item.usage === next.usage && tagNameKey(item.name) === tagNameKey(next.name)))
+              throw new RequestError('同じ用途に同名のタグがあります', 409);
+            const index = data.tags.findIndex(item => item.id === next.id);
+            if (index === -1) data.tags.push(next); else data.tags[index] = next;
+          }, false);
+          break;
+        }
+        case '/api/tag/delete': {
+          const { id } = key.parse(payload);
+          if (id === GROUND) throw new RequestError('基本地面タグは削除できません');
+          store.update(data => {
+            const references = tagReferences(data, id);
+            if (references.length) throw new RequestError(`参照中のタグは削除できません · ${references.length}件 · ${references.slice(0, 5).join('、')}`, 409);
+            data.tags = data.tags.filter(item => item.id !== id);
+          }, false);
           break;
         }
         case '/api/settings': {
@@ -182,5 +198,5 @@ export function gameServer(store: Store, staticRoot: string, dev?: (req: Incomin
 }
 
 export function seedGround(store: Store) {
-  if (!store.snapshot().tags.length) store.update(data => { data.tags.push({ id: GROUND, name: '基本地面' }); });
+  if (!store.snapshot().tags.length) store.update(data => { data.tags.push({ id: GROUND, name: '基本地面', usage: 'terrain' }); });
 }

@@ -4,14 +4,15 @@ import { dirname, isAbsolute, join, resolve, sep } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { PNG } from 'pngjs';
 import { catalog, defaultSettings, imageId, imageReferences, GROUND } from '../src/shared/model.ts';
-import type { Catalog, Definition, World } from '../src/shared/model.ts';
+import type { Catalog, Definition, Tag, World } from '../src/shared/model.ts';
+import { addInitialTags, definitionTagIds, legacyTagUsage } from './tags.ts';
 
 export class RequestError extends Error {
   readonly status: number;
   constructor(message: string, status = 400) { super(message); this.status = status; }
 }
 
-const format = 1;
+const format = 2;
 const domains = ['worlds', 'definitions', 'drafts', 'materials', 'tags'] as const;
 const folders = { i: 'images', l: 'layers', d: 'drafts' } as const;
 const hash = (data: Buffer) => createHash('sha256').update(data).digest('hex');
@@ -44,8 +45,14 @@ function migrate(db: DatabaseSync, root: string) {
   db.exec('BEGIN IMMEDIATE');
   try {
     db.exec(`CREATE TABLE IF NOT EXISTS items (domain TEXT NOT NULL, id TEXT NOT NULL, json TEXT NOT NULL, PRIMARY KEY(domain,id));
-      CREATE TABLE IF NOT EXISTS prefs (id INTEGER PRIMARY KEY CHECK (id=1), json TEXT NOT NULL);
-      PRAGMA user_version = ${format}; COMMIT`);
+      CREATE TABLE IF NOT EXISTS prefs (id INTEGER PRIMARY KEY CHECK (id=1), json TEXT NOT NULL);`);
+    const oldTags = db.prepare("SELECT json FROM items WHERE domain='tags'").all().map(row => JSON.parse(String(row.json)) as Tag);
+    const definitions = db.prepare("SELECT json FROM items WHERE domain IN ('definitions','drafts')").all().map(row => JSON.parse(String(row.json)) as Definition);
+    const tags = legacyTagUsage(oldTags, definitions);
+    addInitialTags(tags);
+    const putTag = db.prepare("INSERT INTO items VALUES ('tags',?,?) ON CONFLICT(domain,id) DO UPDATE SET json=excluded.json");
+    for (const tag of tags) putTag.run(tag.id, JSON.stringify(tag));
+    db.exec(`PRAGMA user_version = ${format}; COMMIT`);
   } catch (error) {
     db.exec('ROLLBACK');
     throw error;
@@ -68,8 +75,7 @@ export function checkReferences(data: Catalog, image: (id: string) => ImageSize)
   };
   if (!tags.has(GROUND)) throw new RequestError('基本地面タグがありません');
   for (const def of [...data.definitions, ...data.drafts]) {
-    verifyTags([...def.tags, ...def.terrain.tags, ...def.entity.allowed, ...def.entity.approach, ...def.entity.flee,
-      ...def.entity.follow, ...def.spawn.terrain, ...Object.keys(def.entity.terrainSpeed)]);
+    verifyTags(definitionTagIds(def));
   }
   for (const item of data.materials) verifyTags(item.tags);
   for (const w of data.worlds) {

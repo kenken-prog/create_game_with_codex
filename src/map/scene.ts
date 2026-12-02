@@ -228,7 +228,7 @@ export class Scene {
           const angle = hit.angle * Math.PI / 180, c = Math.cos(angle), s = Math.sin(angle);
           const points = [[-hit.halfWidth, -hit.halfHeight], [hit.halfWidth, -hit.halfHeight], [hit.halfWidth, hit.halfHeight], [-hit.halfWidth, hit.halfHeight]]
             .flatMap(([x, y]) => [hit.center.x + c * x - s * y, hit.center.y + s * x + c * y]);
-          this.guides.poly(points).stroke({ color: '#ffa77e', width: 1 / camera.zoom });
+          this.guides.poly(points, true).stroke({ color: '#ffa77e', width: 1 / camera.zoom });
         }
       }
       const path = frame.settings.debug && frame.settings.paths && frame.paths?.get(p.id)?.path;

@@ -4,6 +4,7 @@ import { renderingPreference } from './renderer.ts';
 import type { Definition, VisualState } from '../shared/model.ts';
 import { configureSprite, destroySprite, spriteView } from './scene.ts';
 import type { SpriteView } from './scene.ts';
+import { body } from './terrain.ts';
 import { makePlacement } from './layout.ts';
 
 function terrainOutline(source: HTMLCanvasElement) {
@@ -88,10 +89,11 @@ export function RenderPreview(props: Props) {
           mask.height = def.size.height * scale;
         } else if (mask) mask.visible = false;
         if (anchor) markers.rect(position.x - 4, position.y - 1, 8, 2).rect(position.x - 1, position.y - 4, 2, 8).fill('#ffb569');
-        if (collision && def.collision.kind !== 'none') {
-          const s = def.collision, x = position.x + s.x * scale, y = position.y + s.y * scale;
-          if (s.kind === 'circle') markers.circle(x, y, s.width * scale / 2);
-          else markers.rect(x - s.width * scale / 2, y - s.height * scale / 2, s.width * scale, s.height * scale);
+        const hit = collision ? body(placement, def) : null;
+        if (hit) {
+          const { x, y } = hit.center;
+          if (hit.circle) markers.circle(x, y, hit.halfWidth);
+          else markers.rect(x - hit.halfWidth, y - hit.halfHeight, hit.halfWidth * 2, hit.halfHeight * 2);
           markers.stroke({ color: '#70c6ff', width: 1 });
         }
         app.render();

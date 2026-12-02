@@ -77,25 +77,38 @@ export function flood(image: Raster, start: Point, color: Pixel, tolerance: numb
   }
 }
 
-export function maskFor(image: Raster, points: Point[], lasso: boolean) {
-  const mask = new Uint8Array(image.width * image.height);
+export function maskFor({ width, height }: Pick<Raster, 'width' | 'height'>, points: Point[], lasso: boolean) {
+  const mask = new Uint8Array(width * height);
+  if (!points.length) return mask;
   if (!lasso) {
     const box = bounds(points[0], points.at(-1)!);
-    for (let y = Math.max(0, box.y); y < Math.min(image.height, box.y + box.height); y++)
-      mask.fill(1, y * image.width + Math.max(0, box.x), y * image.width + Math.min(image.width, box.x + box.width));
+    const left = clamp(box.x, 0, width), right = clamp(box.x + box.width, 0, width);
+    for (let y = Math.max(0, box.y); y < Math.min(height, box.y + box.height); y++)
+      mask.fill(1, y * width + left, y * width + right);
     return mask;
   }
-  for (let y = 0; y < image.height; y++) {
-    const crossings: number[] = [];
-    for (let i = 0, j = points.length - 1; i < points.length; j = i++) {
-      const a = points[i], b = points[j], row = y + .5;
-      if ((a.y > row) !== (b.y > row)) crossings.push(a.x + (b.x - a.x) * (row - a.y) / (b.y - a.y));
-    }
-    crossings.sort((a, b) => a - b);
+  if (points.length < 3) return mask;
+  const edges = [];
+  for (let i = 0, j = points.length - 1; i < points.length; j = i++) {
+    const [a, b] = points[i].y < points[j].y ? [points[i], points[j]] : [points[j], points[i]];
+    const start = clamp(Math.ceil(a.y - .5), 0, height), end = clamp(Math.ceil(b.y - .5), 0, height);
+    if (start < end) edges.push({ a, slope: (b.x - a.x) / (b.y - a.y), start, end });
+  }
+  if (!edges.length) return mask;
+  edges.sort((a, b) => a.start - b.start);
+  let active: typeof edges = [], next = 0;
+  for (let y = edges[0].start; y < height && (active.length || next < edges.length); y++) {
+    active = active.filter(edge => edge.end > y);
+    while (next < edges.length && edges[next].start === y) active.push(edges[next++]);
+    const crossings = active.map(edge => edge.a.x + (y + .5 - edge.a.y) * edge.slope).sort((a, b) => a - b);
     for (let i = 0; i + 1 < crossings.length; i += 2)
-      mask.fill(1, y * image.width + clamp(Math.ceil(crossings[i] - .5), 0, image.width), y * image.width + clamp(Math.ceil(crossings[i + 1] - .5), 0, image.width));
+      mask.fill(1, y * width + clamp(Math.ceil(crossings[i] - .5), 0, width), y * width + clamp(Math.ceil(crossings[i + 1] - .5), 0, width));
   }
   return mask;
+}
+
+export function fillMask(image: Raster, mask: Uint8Array, color: Pixel, selection?: Uint8Array) {
+  for (let i = 0; i < mask.length; i++) if (mask[i] && (!selection || selection[i])) image.data.set(color, i * 4);
 }
 
 export function maskBox(raster: Raster, mask: Uint8Array): Box | null {

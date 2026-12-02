@@ -6,6 +6,7 @@ import { Check, Dialog, FileButton, NumberField, Select, labels } from '../ui/fi
 import type { DrawingEdit } from './Drawing.tsx';
 import { Drawing, imageAccept } from './Drawing.tsx';
 import { AnimationSettings, BasicSettings, HitSettings } from './DefinitionSettings.tsx';
+import { HitEditor } from './HitEditor.tsx';
 import { Materials } from './Materials.tsx';
 import { bitmap, canvas, context, drawPixels, loadDocument, newDocument, newLayer, paintDocument, pngBlob, readImage, resizeDocument, saveDocument, toRaster } from './document.ts';
 import type { Document } from './document.ts';
@@ -37,6 +38,8 @@ export function Editor({ initial, catalog, reload, close, saved, updateSettings,
   const [slot, setSlot] = useState<Slot>('base');
   const [state, setState] = useState<VisualState>('idle');
   const [materials, setMaterials] = useState(false);
+  const [drawPreview, setDrawPreview] = useState(false);
+  const [drawPanel, setDrawPanel] = useState(true);
   const [confirm, setConfirm] = useState(false);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
@@ -197,6 +200,22 @@ export function Editor({ initial, catalog, reload, close, saved, updateSettings,
   const current = docs[slot];
   const editError = (error: unknown) => setNotice(message(error));
 
+  const visualControls = <><div className="row wrap drawing-sources">
+    {def.kind === 'entity' && <label>編集中の画像<select value={slot} onChange={event => setSlot(event.target.value as Slot)}>
+      <option value="base">通常画像</option>{states.map(key => <option key={key} value={key}>{labels[key]}{docs[key] ? ' ●' : ''}</option>)}
+    </select></label>}
+    <FileButton label="画像を直接登録" accept={imageAccept} choose={file => void readImage(file).then(direct).catch(editError)}/>
+    <FileButton label="画像を参照として開く" accept={imageAccept} choose={file => void readImage(file).then(async picture => {
+      const image = drawPixels(picture), key = await upload(await pngBlob(image));
+      editDoc(slot, { ...(current ?? newDocument(docs.base.width, docs.base.height)), reference: { image: key, bitmap: image, x: 0, y: 0, scale: 1, rotation: 0, opacity: .5 } });
+    }).catch(editError)}/>
+    <button onClick={() => setMaterials(true)}>画像素材</button>
+    {slot !== 'base' && current && <button onClick={() => editDoc(slot, undefined)}>差分を外す</button>}
+    {current && <button aria-expanded={drawPreview} onClick={() => setDrawPreview(!drawPreview)}>プレビュー</button>}
+  </div>
+  {current && drawPreview && tab === 'ビジュアル' && drawPanel && <Preview def={def} doc={(def.kind === 'entity' && docs[state]) || docs.base}
+    state={state} changeState={setState} report={report}/>}</>;
+
   return <main className="editor">
     <header className="toolbar between">
       <div className="row"><button onClick={() => ready ? setConfirm(true) : close()} disabled={busy}>‹ 戻る</button>
@@ -205,34 +224,26 @@ export function Editor({ initial, catalog, reload, close, saved, updateSettings,
         <button className="primary" disabled={!ready || busy} onClick={() => void finish('formal')}>正式保存</button></div>
     </header>
     <nav className="toolbar tabs" inert={busy}>{tabs.map(key => <button key={key} aria-pressed={key === tab} onClick={() => setTab(key)}>{key}</button>)}</nav>
-    {ready && <div className="editor-body" inert={busy}>
+    {ready && <div className={`editor-body${tab === 'ビジュアル' ? ' editor-visual' : tab === '当たり判定' && def.kind !== 'terrain' ? ' editor-hit' : ''}`} inert={busy}>
       <div className="editor-pane">
-        <section hidden={tab !== 'ビジュアル'}>
-          <div className="row wrap">
-            {def.kind === 'entity' && <label>編集中の画像<select value={slot} onChange={event => setSlot(event.target.value as Slot)}>
-              <option value="base">通常画像</option>{states.map(key => <option key={key} value={key}>{labels[key]}{docs[key] ? ' ●' : ''}</option>)}
-            </select></label>}
-            <FileButton label="画像を直接登録" accept={imageAccept} choose={file => void readImage(file).then(direct).catch(editError)}/>
-            <FileButton label="画像を参照として開く" accept={imageAccept} choose={file => void readImage(file).then(async picture => {
-              const image = drawPixels(picture), key = await upload(await pngBlob(image));
-              editDoc(slot, { ...(current ?? newDocument(docs.base.width, docs.base.height)), reference: { image: key, bitmap: image, x: 0, y: 0, scale: 1, rotation: 0, opacity: .5 } });
-            }).catch(editError)}/>
-            <button onClick={() => setMaterials(true)}>画像素材</button>
-            {slot !== 'base' && <button onClick={() => editDoc(slot, undefined)}>差分を外す</button>}
-          </div>
-          {!current && <div className="row"><button onClick={() => editDoc(slot, newDocument(docs.base.width, docs.base.height))}>空の差分</button>
-            <button onClick={() => editDoc(slot, { ...docs.base, layers: docs.base.layers.map(layer => ({ ...layer, id: newId() })) })}>通常画像を複製</button></div>}
-          <div onPointerDownCapture={() => { drawing.current = true; }}>
-            {Object.entries(docs).map(([key, doc]) => <div key={key} hidden={key !== slot}><Drawing doc={doc} change={(document, action) => editDoc(key as Slot, document, action)}
+        <section className="visual-tab" hidden={tab !== 'ビジュアル'}>
+          {!current && <div className="empty-slot">{visualControls}<div className="row">
+            <button onClick={() => editDoc(slot, newDocument(docs.base.width, docs.base.height))}>空の差分</button>
+            <button onClick={() => editDoc(slot, { ...docs.base, layers: docs.base.layers.map(layer => ({ ...layer, id: newId() })) })}>通常画像を複製</button>
+          </div></div>}
+          <div className="drawing-slots" onPointerDownCapture={() => { drawing.current = true; }}>
+            {Object.entries(docs).map(([key, doc]) => <div className="drawing-slot" key={key} hidden={key !== slot}><Drawing doc={doc} change={(document, action) => editDoc(key as Slot, document, action)}
               history={{ undo: undo.current.length > 0, redo: redo.current.length > 0, step: stepHistory }}
+              controls={key === slot ? visualControls : null} panelOpen={drawPanel} setPanelOpen={setDrawPanel}
               resizeDoc={resizeAll} settings={catalog.settings} updateSettings={updateSettings} report={report} active={tab === 'ビジュアル' && key === slot && !confirm && !materials}/></div>)}
           </div>
         </section>
-        {tab === '基本設定' && <BasicSettings def={def} change={next => { if (next.kind !== 'entity') setSlot('base'); editDefinition(next); }} tags={catalog.tags} referenced={referenced}/>}
-        {tab === '当たり判定' && <HitSettings def={def} change={editDefinition}/>}
+        {tab === '基本設定' && <BasicSettings def={def} change={next => { if (next.kind !== 'entity') setSlot('base'); editDefinition(next); }} tags={catalog.tags} reload={reload} referenced={referenced}/>}
+        {tab === '当たり判定' && (def.kind === 'terrain' ? <HitSettings def={def} change={editDefinition}/> :
+          <HitEditor def={def} doc={docs.base} change={editDefinition}/>)}
         {tab === 'アニメーション' && <AnimationSettings def={def} change={editDefinition} state={state}/>}
       </div>
-      <Preview def={def} doc={(def.kind === 'entity' && docs[state]) || docs.base} state={state} changeState={setState} report={report}/>
+      {tab !== 'ビジュアル' && (tab !== '当たり判定' || def.kind === 'terrain') && <Preview def={def} doc={(def.kind === 'entity' && docs[state]) || docs.base} state={state} changeState={setState} report={report}/>}
     </div>}
     {materials && <Dialog title="画像素材" close={() => setMaterials(false)}><Materials catalog={catalog} reload={reload} use={(item, mode) => void useMaterial(item, mode).catch(editError)} report={report}/></Dialog>}
     {confirm && <Dialog title="要素エディタを閉じる" close={() => setConfirm(false)}><div className="row wrap">
